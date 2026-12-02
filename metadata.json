@@ -1,0 +1,6 @@
+{
+  "name": "AuditIA - Auditoría de Calidad",
+  "description": "Software de auditoría de calidad para chats y gestiones BO (Operador en BOT - Solicitud de baja) con análisis de IA, SLA, ortografía y glosario.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
