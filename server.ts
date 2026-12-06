@@ -53,9 +53,65 @@ import type {
 } from "./src/types.ts";
 import {
   sanitizeTrainingExample,
-  mergeTrainingExamples
+  mergeTrainingExamples,
+  selectRelevantTrainingExamples,
+  renderTrainingExamplesForPrompt,
+  MAX_TRAINING_EXAMPLES
 } from "./src/utils/trainingExamples.ts";
-import { requireAuth, AuthRequest } from "./src/middleware/auth.ts";
+import {
+  requireAuth,
+  requireUser,
+  requirePermission,
+  requireCsrfHeader,
+  readCookie,
+  cookieSecure,
+  SESSION_COOKIE,
+  AuthRequest
+} from "./src/middleware/auth.ts";
+import {
+  USERNAME_RE,
+  burnPasswordCheck,
+  generateTemporaryPassword,
+  passwordProblem,
+  verifyPassword
+} from "./src/auth/password.ts";
+import { Role, canManageRole, hasPermission, isRole, permissionsFor } from "./src/auth/roles.ts";
+import { enforceRoutePermissions } from "./src/middleware/routePermissions.ts";
+import { finalizeOfficialScoring } from "./src/utils/officialRules.ts";
+import { extractCriteriaStatuses } from "./src/utils/learningFeedback.ts";
+import { selectLearningsForAudit, renderLearningBlock, type RetrievalResult } from "./src/learning/retrieval.ts";
+import { getApprovedForRetrieval } from "./src/db/learningStore.ts";
+import {
+  registerLearningRoutes,
+  recordAuditForLearning,
+  calibrationEnabled,
+  getCalibration,
+  humanProfileEnabled,
+  getHumanProfile
+} from "./server/learningRoutes.ts";
+import { renderHumanProfileBlock, applyHumanPrior, humanPriorEnabled, type HumanProfile } from "./src/learning/humanProfile.ts";
+import { renderCalibrationBlock, type CalibrationReport } from "./src/learning/calibration.ts";
+import { buildHumanReviewFlags } from "./src/utils/evidenceCheck.ts";
+import {
+  createAppUser,
+  createSession,
+  deleteAppUser,
+  ensureSuperRoot,
+  findAppUserById,
+  findAppUserByUsername,
+  getLoginRecord,
+  getPasswordHash,
+  listAppUsers,
+  normalizeUsername,
+  purgeExpiredSessions,
+  registerFailedLogin,
+  registerSuccessfulLogin,
+  revokeSession,
+  revokeSessionsForUser,
+  setAppUserPassword,
+  updateAppUser
+} from "./src/db/appUsers.ts";
+import { PiiMasker, maskPII } from "./src/utils/piiMask.ts";
 import {
   listAuditsForUser,
   upsertAuditForUser,
@@ -125,7 +181,9 @@ const criticalCriterionSchema = {
   properties: {
     status: { type: Type.STRING },
     observacion: { type: Type.STRING },
-    severity: { type: Type.STRING, enum: ["OK", "FALLO"] }
+    severity: { type: Type.STRING, enum: ["OK", "FALLO"] },
+    evidencia: { type: Type.STRING },
+    confianza: { type: Type.STRING, enum: ["alta", "media", "baja"] }
   },
   required: ["status", "observacion"]
 };
@@ -135,7 +193,9 @@ const qualityCriterionSchema = {
   properties: {
     status: { type: Type.STRING },
     observacion: { type: Type.STRING },
-    severity: { type: Type.STRING, enum: ["OK", "ADVERTENCIA", "FALLO"] }
+    severity: { type: Type.STRING, enum: ["OK", "ADVERTENCIA", "FALLO"] },
+    evidencia: { type: Type.STRING },
+    confianza: { type: Type.STRING, enum: ["alta", "media", "baja"] }
   },
   required: ["status", "observacion"]
 };
@@ -144,11 +204,260 @@ const qualityCriterionSchema = {
 async function startServer() {
   try {
     const app = express();
-    const PORT = 3000;
+    const PORT = Number(process.env.PORT) || 3000;
+    if (process.env.TRUST_PROXY) app.set("trust proxy", Number(process.env.TRUST_PROXY) || 1);
 
     app.use(express.json({ limit: '50mb' }));
 
+    // Protección CSRF: todo pedido /api que modifica algo debe traer "x-auditia: 1".
+    app.use("/api", requireCsrfHeader);
+
     app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+
+    // =========================================================================
+    // LOGIN PROPIO (usuario + contraseña). Es la única ruta, además de /api/health,
+    // que se atiende sin sesión. Límite por IP y bloqueo de la cuenta tras
+    // AUTH_MAX_FAILED_ATTEMPTS (5) intentos fallidos durante AUTH_LOCK_MINUTES (15).
+    // =========================================================================
+    const LOGIN_WINDOW_MS = 15 * 60_000;
+    const LOGIN_MAX_PER_IP = Number(process.env.AUTH_MAX_PER_IP || 30);
+    const loginHits = new Map<string, number[]>();
+    const sessionCookie = (token: string, expires: Date) =>
+      `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Expires=${expires.toUTCString()}${cookieSecure() ? "; Secure" : ""}`;
+    const clearCookie = () =>
+      `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${cookieSecure() ? "; Secure" : ""}`;
+
+    app.post("/api/auth/login", async (req, res) => {
+      const ip = req.ip || "desconocida";
+      const now = Date.now();
+      const hits = (loginHits.get(ip) || []).filter((t) => now - t < LOGIN_WINDOW_MS);
+      if (hits.length >= LOGIN_MAX_PER_IP) {
+        return res.status(429).json({ error: "Demasiados intentos desde esta conexión. Probá de nuevo en unos minutos." });
+      }
+      hits.push(now);
+      loginHits.set(ip, hits);
+
+      const username = normalizeUsername(req.body?.username);
+      const password = typeof req.body?.password === "string" ? req.body.password : "";
+      const invalid = () => res.status(401).json({ error: "Usuario o contraseña incorrectos." });
+      if (!username || !password || password.length > 200) return invalid();
+      try {
+        const rec = await getLoginRecord(username);
+        if (!rec || !rec.passwordHash) {
+          await burnPasswordCheck(password);
+          return invalid();
+        }
+        if (rec.lockedUntil && rec.lockedUntil.getTime() > now) {
+          await burnPasswordCheck(password);
+          return res.status(423).json({
+            error: `Cuenta bloqueada por intentos fallidos. Probá de nuevo después de las ${rec.lockedUntil.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" })} o pedile a un administrador que te cambie la contraseña.`
+          });
+        }
+        const ok = await verifyPassword(password, rec.passwordHash);
+        if (!ok) {
+          await registerFailedLogin(rec.id);
+          return invalid();
+        }
+        if (!rec.active) {
+          return res.status(403).json({ error: "Tu usuario está desactivado. Pedile acceso a un administrador." });
+        }
+        await registerSuccessfulLogin(rec.id);
+        const { token, expiresAt } = await createSession(rec.id, { ip, userAgent: req.get("user-agent") || "" });
+        loginHits.set(ip, hits.slice(0, -1)); // un login correcto no cuenta para el límite
+        res.setHeader("Set-Cookie", sessionCookie(token, expiresAt));
+        return res.json({ ok: true, mustChangePassword: rec.mustChangePassword });
+      } catch (err: any) {
+        console.error("Error en login:", err?.message || err);
+        return res.status(503).json({ error: "No se pudo iniciar sesión: revisá la conexión a la base de datos." });
+      }
+    });
+
+    // =========================================================================
+    // LOGIN OBLIGATORIO: toda ruta /api/* declarada desde acá exige una sesión
+    // válida de un usuario activo. El motor autónomo programado corre dentro del
+    // proceso y no pasa por HTTP, así que no necesita usuario.
+    // =========================================================================
+    app.use("/api", requireUser);
+
+    // Permiso necesario por ruta (src/middleware/routePermissions.ts). Lo que no
+    // figura ahí exige "ver". El servidor lo controla aunque la interfaz oculte el botón.
+    app.use("/api", enforceRoutePermissions);
+
+    // Datos de la sesión: usuario, rol y permisos (el front arma el menú con esto).
+    app.get("/api/me", (req: AuthRequest, res) => {
+      res.json({
+        email: req.user?.email || null,
+        username: req.user?.email || null,
+        uid: req.user?.uid || null,
+        name: req.user?.name || null,
+        role: req.role,
+        permissions: permissionsFor(req.role),
+        mustChangePassword: Boolean(req.user?.mustChangePassword)
+      });
+    });
+
+    app.post("/api/auth/logout", async (req: AuthRequest, res) => {
+      try {
+        await revokeSession(readCookie(req, SESSION_COOKIE));
+      } catch (err: any) {
+        console.warn("No se pudo borrar la sesión:", err?.message || err);
+      }
+      res.setHeader("Set-Cookie", clearCookie());
+      return res.json({ ok: true });
+    });
+
+    app.post("/api/auth/change-password", async (req: AuthRequest, res) => {
+      const current = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
+      const next = req.body?.newPassword;
+      const problem = passwordProblem(next, req.user!.email);
+      if (problem) return res.status(400).json({ error: problem });
+      if (next === current) return res.status(400).json({ error: "La contraseña nueva tiene que ser distinta de la actual." });
+      try {
+        const ok = await verifyPassword(current, await getPasswordHash(req.user!.id));
+        if (!ok) {
+          await registerFailedLogin(req.user!.id);
+          return res.status(400).json({ error: "La contraseña actual no es correcta." });
+        }
+        await setAppUserPassword(req.user!.id, next, false);
+        // Cierra las demás sesiones abiertas con la contraseña anterior.
+        await revokeSessionsForUser(req.user!.id, req.user!.sessionId);
+        return res.json({ ok: true });
+      } catch (err: any) {
+        console.error("Error al cambiar contraseña:", err?.message || err);
+        return res.status(503).json({ error: "No se pudo cambiar la contraseña: revisá la conexión a la base de datos." });
+      }
+    });
+
+    // =========================================================================
+    // ADMINISTRACIÓN DE USUARIOS (permiso "usuarios")
+    // =========================================================================
+    const sendDbError = (res: express.Response, err: any) => {
+      console.error("Error en administración de usuarios:", err);
+      return res.status(503).json({
+        error: "No se pudo acceder a la base de datos de usuarios. Revisá la conexión a Postgres."
+      });
+    };
+
+    app.get("/api/admin/users", async (req: AuthRequest, res) => {
+      try {
+        const users = await listAppUsers();
+        return res.json({ users, superadmins: [], viewerRole: req.role, viewerId: req.user?.id ?? null });
+      } catch (err) {
+        return sendDbError(res, err);
+      }
+    });
+
+    // Alta: usuario, nombre, rol y contraseña temporal (si no se manda, se genera una y
+    // se devuelve UNA sola vez para entregársela a la persona). Debe cambiarla al entrar.
+    app.post("/api/admin/users", async (req: AuthRequest, res) => {
+      const body = req.body || {};
+      const username = normalizeUsername(body.username ?? body.email);
+      const role = body.role;
+      if (!USERNAME_RE.test(username)) {
+        return res.status(400).json({
+          error: "Usuario inválido: de 3 a 64 caracteres, en minúsculas, con letras, números, punto, guion, guion bajo o @."
+        });
+      }
+      if (!isRole(role) || !canManageRole(req.role!, role)) {
+        return res.status(403).json({ error: "No podés asignar ese rol." });
+      }
+      const provided = typeof body.password === "string" && body.password.length > 0 ? body.password : null;
+      if (provided) {
+        const problem = passwordProblem(provided, username);
+        if (problem) return res.status(400).json({ error: problem });
+      }
+      const temporaryPassword = provided || generateTemporaryPassword();
+      try {
+        if (await findAppUserByUsername(username)) {
+          return res.status(409).json({ error: "Ese usuario ya existe." });
+        }
+        const created = await createAppUser({
+          email: username,
+          role,
+          displayName: typeof body.displayName === "string" ? body.displayName.slice(0, 120) : null,
+          createdBy: req.user?.email || "desconocido",
+          password: temporaryPassword,
+          mustChangePassword: true
+        });
+        return res.status(201).json({ user: created, temporaryPassword: provided ? null : temporaryPassword });
+      } catch (err) {
+        return sendDbError(res, err);
+      }
+    });
+
+    app.patch("/api/admin/users/:id", async (req: AuthRequest, res) => {
+      const id = Number(req.params.id);
+      const body = req.body || {};
+      if (!Number.isInteger(id)) return res.status(400).json({ error: "Usuario inválido." });
+      try {
+        const target = await findAppUserById(id);
+        if (!target) return res.status(404).json({ error: "Usuario no encontrado." });
+        if (target.id === req.user?.id) {
+          return res.status(403).json({ error: "No podés cambiar tu propio usuario." });
+        }
+        if (!canManageRole(req.role!, target.role)) {
+          return res.status(403).json({ error: "No podés modificar a un usuario con ese rol." });
+        }
+        if (body.role !== undefined && (!isRole(body.role) || !canManageRole(req.role!, body.role))) {
+          return res.status(403).json({ error: "No podés asignar ese rol." });
+        }
+        const updated = await updateAppUser(id, {
+          role: body.role,
+          active: typeof body.active === "boolean" ? body.active : undefined,
+          displayName: typeof body.displayName === "string" ? body.displayName.slice(0, 120) : undefined
+        });
+        return res.json({ user: updated });
+      } catch (err) {
+        return sendDbError(res, err);
+      }
+    });
+
+    // Restablecer contraseña: genera una temporal (o usa la enviada), desbloquea la
+    // cuenta, cierra sus sesiones y le pide cambiarla al entrar.
+    app.post("/api/admin/users/:id/reset-password", async (req: AuthRequest, res) => {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) return res.status(400).json({ error: "Usuario inválido." });
+      try {
+        const target = await findAppUserById(id);
+        if (!target) return res.status(404).json({ error: "Usuario no encontrado." });
+        if (target.id === req.user?.id) {
+          return res.status(403).json({ error: "Para tu propio usuario usá \"Cambiar contraseña\"." });
+        }
+        if (!canManageRole(req.role!, target.role)) {
+          return res.status(403).json({ error: "No podés restablecer la contraseña de un usuario con ese rol." });
+        }
+        const provided = typeof req.body?.password === "string" && req.body.password.length > 0 ? req.body.password : null;
+        if (provided) {
+          const problem = passwordProblem(provided, target.username);
+          if (problem) return res.status(400).json({ error: problem });
+        }
+        const temporaryPassword = provided || generateTemporaryPassword();
+        await setAppUserPassword(id, temporaryPassword, true);
+        await revokeSessionsForUser(id);
+        return res.json({ ok: true, temporaryPassword: provided ? null : temporaryPassword });
+      } catch (err) {
+        return sendDbError(res, err);
+      }
+    });
+
+    app.delete("/api/admin/users/:id", async (req: AuthRequest, res) => {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) return res.status(400).json({ error: "Usuario inválido." });
+      try {
+        const target = await findAppUserById(id);
+        if (!target) return res.status(404).json({ error: "Usuario no encontrado." });
+        if (target.id === req.user?.id) {
+          return res.status(403).json({ error: "No podés borrar tu propio usuario." });
+        }
+        if (!canManageRole(req.role!, target.role)) {
+          return res.status(403).json({ error: "No podés borrar a un usuario con ese rol." });
+        }
+        await deleteAppUser(id);
+        return res.json({ ok: true });
+      } catch (err) {
+        return sendDbError(res, err);
+      }
+    });
 
     app.get("/api/llm/status", (_req, res) => {
       res.json(getLlmProvidersStatus());
@@ -238,7 +547,7 @@ async function startServer() {
             ? body.trainingExamples
                 .map(sanitizeTrainingExample)
                 .filter((x: TrainingChatExample | null): x is TrainingChatExample => Boolean(x))
-                .slice(0, 60)
+                .slice(0, MAX_TRAINING_EXAMPLES)
             : undefined,
           auditsAnalyzedCount: Number(body.auditsAnalyzedCount) || 0,
           avgHistoricalScorePct: Number(body.avgHistoricalScorePct) || 0,
@@ -267,7 +576,7 @@ async function startServer() {
           cachedTrainingExamples = parsed
             .map(sanitizeTrainingExample)
             .filter((x): x is TrainingChatExample => Boolean(x))
-            .slice(0, 60);
+            .slice(0, MAX_TRAINING_EXAMPLES);
           return cachedTrainingExamples;
         }
       } catch {
@@ -282,7 +591,7 @@ async function startServer() {
       const sanitized = examples
         .map(sanitizeTrainingExample)
         .filter((x): x is TrainingChatExample => Boolean(x))
-        .slice(0, 60);
+        .slice(0, MAX_TRAINING_EXAMPLES);
       cachedTrainingExamples = sanitized;
       if (!TRAINING_FILE.startsWith(BACKUP_DIR + path.sep)) return sanitized;
       try {
@@ -642,7 +951,16 @@ async function startServer() {
 
     const executeAuditPipeline = async (
       reqBody: any,
-      options: { isAsyncJob: boolean; onStage?: (stage: string) => void }
+      options: {
+        isAsyncJob: boolean;
+        onStage?: (stage: string) => void;
+        /** Mail de quien audita (o "motor-autonomo"). */
+        actorEmail?: string;
+        /** true si quien audita tiene permiso "entrenar" (o es el motor autónomo configurado por supervisores). */
+        canTrain?: boolean;
+        /** "none" = auditoría sin aprendizajes (línea de base del banco de pruebas). */
+        learningMode?: "full" | "none";
+      }
     ) => {
       const pipelineStart = Date.now();
       const {
@@ -660,10 +978,15 @@ async function startServer() {
         preferredProvider,
         fallbackToGemini,
         learnedLessons,
-        trainingExamples
+        trainingExamples,
+        excludeTrainingExampleIds
       } = reqBody || {};
 
-      const resolvedRigidity = sanitizeKeywordRigidityConfig(keywordRules);
+      // Glosario, promociones y reglas de rigidez son conocimiento oficial: solo quien
+      // tiene permiso "entrenar" puede mandar versiones propias; el resto usa las oficiales.
+      const canTrain = options.canTrain === true;
+      const learningMode = options.learningMode === "none" ? "none" : "full";
+      const resolvedRigidity = sanitizeKeywordRigidityConfig(canTrain ? keywordRules : null);
       const sensitivityProfile = getAiSensitivityProfile(
         resolvedRigidity.aiSensitivityThreshold
       );
@@ -671,18 +994,27 @@ async function startServer() {
       // Load consolidated Gemini knowledge backup lessons & human-trained examples if not passed explicitly
       const serverBackup = await readServerBackup();
       const serverTrainingExamples = await readServerTrainingExamples();
-      const activeLearnedLessons: LearnedInsightEntry[] = Array.isArray(learnedLessons)
-        ? learnedLessons.slice(0, 20)
-        : serverBackup?.learnedLessons || [];
+      // Las "lecciones" del backup se destilan de auditorías hechas por la propia IA:
+      // no son conocimiento validado, así que no se inyectan salvo que se pida explícitamente.
+      const activeLearnedLessons: LearnedInsightEntry[] =
+        learningMode === "full" && process.env.LEARNING_INJECT_AI_DISTILLED_LESSONS === "true"
+          ? Array.isArray(learnedLessons)
+            ? learnedLessons.slice(0, 20)
+            : serverBackup?.learnedLessons || []
+          : [];
+      // Casos cargados a mano por supervisores (panel clásico). Lo que manda el navegador
+      // solo se acepta de quien puede entrenar; si no, se usan los guardados en el servidor.
       const activeTrainingExamples: TrainingChatExample[] = (
-        Array.isArray(trainingExamples)
+        learningMode === "none"
+          ? []
+          : canTrain && Array.isArray(trainingExamples)
           ? trainingExamples
               .map(sanitizeTrainingExample)
               .filter((x): x is TrainingChatExample => Boolean(x))
           : serverTrainingExamples
       )
         .filter((ex) => ex.active)
-        .slice(0, 10);
+        .slice(0, MAX_TRAINING_EXAMPLES);
 
       const mediaBase64: string | undefined = documentData || imageData;
       const mediaMimeType: string | undefined = documentMimeType || mimeType;
@@ -802,7 +1134,12 @@ async function startServer() {
         const rawExtractedChat = isRawEmlContent(String(workingChat))
           ? extractEmailTextFromEml(String(workingChat))
           : String(workingChat);
-        const maskedChat = rawExtractedChat.replace(
+        // Enmascarado de datos personales: nada de DNI, CUIT, teléfonos, mails,
+        // tarjetas, CBU ni domicilios llega a Gemini/Copilot. Los valores reales
+        // quedan solo en memoria del servidor (piiMasker.values).
+        const piiMasker = new PiiMasker();
+        piiMasker.register("DNI", metadata?.dniCliente ? String(metadata.dniCliente).replace(/\D/g, "") : "");
+        const maskedChat = piiMasker.mask(rawExtractedChat).replace(
           /\b(?:\d[ -]*?){13,19}\b/g,
           "XXXX-XXXX-XXXX-XXXX"
         );
@@ -824,15 +1161,73 @@ async function startServer() {
         );
 
         const activeGlossary =
-          customGlossaryText && String(customGlossaryText).trim()
+          canTrain && customGlossaryText && String(customGlossaryText).trim()
             ? String(customGlossaryText)
             : OFFICIAL_GLOSSARY_BOT;
         const activePromos =
-          customPromosText && String(customPromosText).trim()
+          canTrain && customPromosText && String(customPromosText).trim()
             ? String(customPromosText)
             : OFFICIAL_RETENTION_PROMOS;
 
         const isMailChannel = effectiveCanal === "Mail";
+
+        // Autoalimentación: en vez de mandar los últimos 10 casos, se eligen los más
+        // parecidos a este chat y se agregan los errores que el auditor corrige seguido.
+        const excludedTrainingIds = new Set(
+          Array.isArray(excludeTrainingExampleIds)
+            ? excludeTrainingExampleIds.map((x: unknown) => String(x))
+            : []
+        );
+        const selectedTrainingExamples = selectRelevantTrainingExamples(activeTrainingExamples, {
+          transcript: workingChat,
+          canal: effectiveCanal,
+          maxExamples: 6,
+          charBudget: 7000,
+          excludeIds: Array.from(excludedTrainingIds)
+        });
+        // Aprendizajes por criterio aprobados por Calidad (base Postgres).
+        let learningRetrieval: RetrievalResult = { selected: [], patterns: [], criteriaWithoutPrecedent: 22 };
+        let learningBlock = "";
+        if (learningMode === "full") {
+          try {
+            learningRetrieval = selectLearningsForAudit(await getApprovedForRetrieval(), {
+              transcript: workingChat,
+              canal: effectiveCanal
+            });
+            learningBlock = renderLearningBlock(learningRetrieval, (t) => maskPII(t));
+          } catch (learnErr: any) {
+            console.warn("Base de aprendizajes no disponible; se audita solo con reglas oficiales:", learnErr?.message || learnErr);
+          }
+        }
+        // Calibración contra Calidad: en qué criterios la IA suele apartarse del criterio humano.
+        let calibration: CalibrationReport | null = null;
+        let calibrationBlock = "";
+        if (learningMode === "full" && calibrationEnabled()) {
+          try {
+            calibration = await getCalibration();
+            calibrationBlock = renderCalibrationBlock(calibration);
+          } catch (calErr: any) {
+            console.warn("Calibración no disponible:", calErr?.message || calErr);
+          }
+        }
+        // Perfil de cómo decide Calidad (solo decisiones humanas; sirve sin procesar las planillas).
+        let humanProfile: HumanProfile | null = null;
+        let humanProfileBlock = "";
+        if (learningMode === "full" && humanProfileEnabled()) {
+          try {
+            humanProfile = await getHumanProfile();
+            humanProfileBlock = renderHumanProfileBlock(humanProfile);
+          } catch (hpErr: any) {
+            console.warn("Perfil de Calidad no disponible:", hpErr?.message || hpErr);
+          }
+        }
+
+        const trainingPromptBlock = renderTrainingExamplesForPrompt(
+          selectedTrainingExamples,
+          // En la prueba de precisión el caso evaluado no puede "enseñarse a sí mismo".
+          activeTrainingExamples.filter((ex) => !excludedTrainingIds.has(ex.id)),
+          (text) => maskPII(text)
+        );
 
         const prompt = `
 # ROL Y OBJETIVO
@@ -974,6 +1369,16 @@ Para TODOS los 22 criterios, devuelve SIEMPRE un objeto con:
 - "status": exactamente uno de los valores permitidos arriba ("Correcto" también para advertencias menores cubiertas por flexibilidad; "N/A" solo en gestionRelacionada o whatsapp en canal Mail).
 - "severity": "OK", "ADVERTENCIA" (solo ítems de calidad con desvío menor sin descuento) o "FALLO" (mandatory para críticos y fallos reales).
 - "observacion": observación específica fundamentada EXCLUSIVAMENTE en los documentos adjuntos y citando evidencia textual del chat/mail (prefijar "[Advertencia - Sin descuento] " cuando severity sea "ADVERTENCIA").
+- "evidencia": la frase EXACTA del chat/mail que sostiene tu decisión, copiada letra por letra y ENTRE COMILLAS DOBLES (si son varias, cada una entre comillas). Si el error es que el operador NO hizo algo, escribe "OMISIÓN: " y qué faltó (ej. "OMISIÓN: no informó la fecha de baja"). Si el criterio está Correcto sin nada que destacar, puede ir vacío. Nunca inventes ni reconstruyas frases: el sistema verifica cada cita contra el chat.
+- "confianza": "alta" si la evidencia es clara y la regla aplica sin dudas; "media" si requiere interpretación; "baja" si el chat es ambiguo, está incompleto o la regla no termina de encajar. Una persona de Calidad revisa los criterios con confianza baja.
+
+MÉTODO DE DECISIÓN (cómo lo haría un auditor humano experimentado):
+1. Lee la conversación completa una vez antes de evaluar: el contexto de mensajes posteriores puede cambiar la lectura de uno anterior (ej. un dato que se pide y se informa más adelante).
+2. Para cada criterio, primero ubica la evidencia en el chat; recién después decide el estado.
+3. Sin evidencia concreta de una falla, el criterio es "Correcto". No penalices por suposiciones ni por lo que "probablemente" pasó fuera del chat.
+4. Juzga el fondo y no la letra: si el operador cumplió el objetivo del criterio con otras palabras, es "Correcto". Una falla de forma menor y aislada en un criterio flexible es ADVERTENCIA, no error.
+5. Si dudas entre dos estados, elige el que se puede sostener con una cita y marca "confianza": "media" o "baja".
+6. Coherencia: la observación, la evidencia y el estado tienen que decir lo mismo. Si la observación describe una falla, el estado no puede ser "Correcto" sin ADVERTENCIA, y viceversa.
 
 ====================================================
 DATOS DE CABECERA DEL FORMULARIO (EXTRACCIÓN INTELIGENTE)
@@ -985,7 +1390,7 @@ Analiza la conversación y combínala con los datos pre-cargados en METADATOS IN
 4. linkConversacion: Extrae URL o ID si figura en el chat/PDF, sino conserva METADATOS INICIALES.
 5. canalAuditado: Canal detectado base = "${effectiveCanal}". Elige exactamente uno de ${JSON.stringify(CANALES_LIST)} (si el intercambio es por correo electrónico / Mail, devuelve obligatoriamente "Mail").
 6. motivoAuditoria / 7. empresaAuditora / 8. auditor: Conserva METADATOS INICIALES salvo evidencia explícita.
-9. dniCliente: Extrae solo dígitos si aparece en el chat/mail/PDF, sino conserva METADATOS INICIALES.
+9. dniCliente: Los datos personales del chat están enmascarados ([DNI_1], [TEL_1], [EMAIL_1], etc.). Devuelve SIEMPRE cadena vacía; el sistema completa este dato. Al citar evidencia, conserva los marcadores tal cual y nunca intentes reconstruir el dato real.
 
 ====================================================
 SALIDAS ADICIONALES OBLIGATORIAS
@@ -1033,7 +1438,7 @@ Se adjunta contexto técnico recuperado de Botmaker y/o los CRMs. Cruza lo que e
 - Devuelve "systemCrossCheck" detallando "sourcesAnalyzed", "summary" y "discrepancies".
 
 DATOS DE SISTEMAS EXTERNOS:
-${JSON.stringify(mergedExternalContext)}
+${JSON.stringify(piiMasker.maskDeep(mergedExternalContext))}
 `
     : `
 - "systemCrossCheck": {
@@ -1044,7 +1449,7 @@ ${JSON.stringify(mergedExternalContext)}
 }
 
 METADATOS INICIALES:
-${JSON.stringify(metadata || {})}
+${JSON.stringify(piiMasker.maskDeep(metadata || {}))}
 ${
   activeLearnedLessons.length > 0
     ? `
@@ -1058,27 +1463,10 @@ ${activeLearnedLessons
 `
     : ""
 }
-${
-  activeTrainingExamples.length > 0
-    ? `
-====================================================
-CASOS REALES AUTOALIMENTADOS POR EL AUDITOR (APRENDIZAJE SUPERVISADO)
-====================================================
-El auditor cargó estos ejemplos reales indicando explícitamente QUÉ ESTÁ OK y QUÉ NO ESTÁ OK. Úsalos como criterio prioritario ante casos equivalentes:
-${activeTrainingExamples
-  .map((ex, idx) => {
-    const excerpt = ex.chatTranscript.replace(/\s+/g, " ").trim().slice(0, 900);
-    return (
-      `${idx + 1}. [${ex.verdict} | ${ex.canalAuditado} | ${ex.category}] "${ex.title}"\n` +
-      (excerpt ? `   - Extracto del chat: ${excerpt}\n` : "") +
-      (ex.whatIsOk ? `   - QUÉ ESTÁ OK (Validar como Correcto): ${ex.whatIsOk}\n` : "") +
-      (ex.whatIsNotOk ? `   - QUÉ NO ESTÁ OK (Penalizar / Corregir): ${ex.whatIsNotOk}` : "")
-    );
-  })
-  .join("\n")}
-`
-    : ""
-}
+${learningBlock ? `\n${learningBlock}\n` : ""}
+${humanProfileBlock ? `\n${humanProfileBlock}\n` : ""}
+${calibrationBlock ? `\n${calibrationBlock}\n` : ""}
+${trainingPromptBlock ? `\n${trainingPromptBlock}\n` : ""}
 CONVERSACIÓN DE CHAT A AUDITAR:
 """
 ${workingChat}
@@ -1100,12 +1488,12 @@ ${workingChat}
   "figuraEnSistemas": "Sí" | "No",
   "riesgoChurn": "Bajo" | "Medio" | "Alto" | "Baja Confirmada",
   "clientePerdido": boolean,
-  "errorCritico": { "resolucion": {status,observacion,severity}, "registroEnSistemas": {status,observacion,severity}, "gestionRelacionada": {status,observacion,severity} },
-  "errorNoCritico": { "saludoInicial": {status,observacion,severity}, "resumen": {status,observacion,severity}, "despedida": {status,observacion,severity}, "sla": {status,observacion,severity} },
-  "profesionalismo": { "predisposicion": {status,observacion,severity}, "manejoDeTransaccion": {status,observacion,severity}, "maltratoAlCliente": {status,observacion,severity}, "cordialidad": {status,observacion,severity}, "ortografia": {status,observacion,severity}, "incitaALaBaja": {status,observacion,severity} },
-  "conocimientoProcesos": { "informacionPlazosFacturacion": {status,observacion,severity}, "gestionDeRetencion": {status,observacion,severity}, "gestionDeResolucion": {status,observacion,severity} },
-  "conocimientoProducto": { "informacionDeProducto": {status,observacion,severity}, "precioDeProducto": {status,observacion,severity} },
-  "conocimientoSistemas": { "webcall": {status,observacion,severity}, "crm": {status,observacion,severity}, "whatsapp": {status,observacion,severity}, "intranet": {status,observacion,severity} },
+  "errorCritico": { "resolucion": {status,observacion,severity,evidencia,confianza}, "registroEnSistemas": {status,observacion,severity,evidencia,confianza}, "gestionRelacionada": {status,observacion,severity,evidencia,confianza} },
+  "errorNoCritico": { "saludoInicial": {status,observacion,severity,evidencia,confianza}, "resumen": {status,observacion,severity,evidencia,confianza}, "despedida": {status,observacion,severity,evidencia,confianza}, "sla": {status,observacion,severity,evidencia,confianza} },
+  "profesionalismo": { "predisposicion": {status,observacion,severity,evidencia,confianza}, "manejoDeTransaccion": {status,observacion,severity,evidencia,confianza}, "maltratoAlCliente": {status,observacion,severity,evidencia,confianza}, "cordialidad": {status,observacion,severity,evidencia,confianza}, "ortografia": {status,observacion,severity,evidencia,confianza}, "incitaALaBaja": {status,observacion,severity,evidencia,confianza} },
+  "conocimientoProcesos": { "informacionPlazosFacturacion": {status,observacion,severity,evidencia,confianza}, "gestionDeRetencion": {status,observacion,severity,evidencia,confianza}, "gestionDeResolucion": {status,observacion,severity,evidencia,confianza} },
+  "conocimientoProducto": { "informacionDeProducto": {status,observacion,severity,evidencia,confianza}, "precioDeProducto": {status,observacion,severity,evidencia,confianza} },
+  "conocimientoSistemas": { "webcall": {status,observacion,severity,evidencia,confianza}, "crm": {status,observacion,severity,evidencia,confianza}, "whatsapp": {status,observacion,severity,evidencia,confianza}, "intranet": {status,observacion,severity,evidencia,confianza} },
   "overallScore": number (0.0 a 1.0),
   "coaching": { "strengths": string[], "weaknesses": string[], "actionItems": string[], "summary": string },
   "sentimentTimeline": [{ "timestamp": "HH:MM", "operatorSentiment": 1..5, "customerMood": 1..5, "shortSummary": string }],
@@ -1414,6 +1802,11 @@ ${workingChat}
         }
 
         auditResponse.llmProviderUsed = resolvedProviderUsed;
+        auditResponse.trainingExamplesUsed = selectedTrainingExamples.map((sel) => ({
+          id: sel.example.id,
+          title: sel.example.title,
+          relevance: sel.relevance
+        }));
         if (auditUsage) {
           recordDailyAiSpend(auditUsage);
           const combinedUsage: AiUsageCostRecord = {
@@ -1482,10 +1875,16 @@ ${workingChat}
         auditResponse.auditor = String(
           auditResponse.auditor || metadata?.auditor || "Calidad Agea"
         );
+        // El DNI nunca pasa por la IA: se toma del formulario o del chat original.
         auditResponse.dniCliente = String(
-          auditResponse.dniCliente || metadata?.dniCliente || ""
+          metadata?.dniCliente || piiMasker.firstValue("DNI") || ""
         ).replace(/\D/g, "");
 
+        // Evidencia y confianza que devuelve la IA por criterio (ver evidenceCheck.ts).
+        const keepEvidence = (item: any) => ({
+          evidencia: String(item?.evidencia || "").slice(0, 600),
+          confianza: ["alta", "media", "baja"].includes(item?.confianza) ? item.confianza : undefined
+        });
         const normCrit = (item: any, allowNA = false) => ({
           status:
             item?.status === "Incorrecto"
@@ -1494,7 +1893,8 @@ ${workingChat}
                 ? "N/A"
                 : "Correcto",
           observacion: String(item?.observacion || item?.observations || ""),
-          severity: item?.severity === "FALLO" ? "FALLO" : "OK"
+          severity: item?.severity === "FALLO" ? "FALLO" : "OK",
+          ...keepEvidence(item)
         });
         const normQual = (item: any, allowNA = false) => ({
           status:
@@ -1507,7 +1907,8 @@ ${workingChat}
           severity:
             item?.severity === "ADVERTENCIA" || item?.severity === "FALLO"
               ? item.severity
-              : "OK"
+              : "OK",
+          ...keepEvidence(item)
         });
         const validSla = [
           "Correcto",
@@ -1522,7 +1923,8 @@ ${workingChat}
           severity:
             rawSla?.severity === "ADVERTENCIA" || rawSla?.severity === "FALLO"
               ? rawSla.severity
-              : "OK"
+              : "OK",
+          ...keepEvidence(rawSla)
         };
 
         auditResponse.errorCritico = {
@@ -1595,31 +1997,62 @@ ${workingChat}
           };
         }
 
-        const { hasCriticalError: hasPecFromModel } = applyQualityFlexibilityAndScoring(
-          auditResponse,
-          resolvedRigidity
-        );
+        // Estados tal como los devolvió el modelo, antes de las reglas oficiales.
+        const rawModelCriteria = extractCriteriaStatuses(auditResponse);
 
-        auditResponse.tuvoCritico = hasPecFromModel ? "Sí" : "No";
-        auditResponse.figuraEnSistemas =
-          auditResponse.figuraEnSistemas === "No" && hasPecFromModel ? "No" : "Sí";
-        if (
-          !["Bajo", "Medio", "Alto", "Baja Confirmada"].includes(
-            auditResponse.riesgoChurn
-          )
-        ) {
-          auditResponse.riesgoChurn = hasPecFromModel ? "Alto" : "Bajo";
+        // Control de evidencia y puntos a revisar por una persona (no cambia el puntaje).
+        try {
+          auditResponse.revisionHumana = buildHumanReviewFlags(auditResponse, workingChat, calibration);
+        } catch (flagErr: any) {
+          console.warn("No se pudo armar la revisión de evidencia:", flagErr?.message || flagErr);
         }
-        auditResponse.clientePerdido =
-          typeof auditResponse.clientePerdido === "boolean"
-            ? auditResponse.clientePerdido
-            : auditResponse.riesgoChurn === "Baja Confirmada";
+
+        // Ajuste al criterio de Calidad: en criterios no críticos que Calidad casi nunca
+        // marca, un error de la IA sin evidencia firme queda como advertencia sin descuento.
+        // Queda registrado y a la vista; nunca toca un criterio PEC.
+        if (humanProfile && humanPriorEnabled() && auditResponse.revisionHumana) {
+          try {
+            const evByKey = new Map<string, { estado: string; confianza: string | null }>(
+              (auditResponse.revisionHumana.evidencia || []).map((e: any) => [e.key, { estado: e.estado, confianza: e.confianza }])
+            );
+            const ajustes = applyHumanPrior(auditResponse, humanProfile, evByKey);
+            if (ajustes.length) {
+              auditResponse.revisionHumana.ajustes = ajustes;
+              const adjusted = new Set(ajustes.map((a) => a.criterio));
+              // Los avisos previos de esos criterios hablaban del error que ya no está.
+              auditResponse.revisionHumana.motivos = auditResponse.revisionHumana.motivos.filter((m: any) => !adjusted.has(m.criterio));
+              for (const a of ajustes) {
+                auditResponse.revisionHumana.motivos.push({ criterio: a.criterio, label: a.label, motivo: `Ajustado al criterio de Calidad: ${a.motivo}`, prioridad: "media" });
+              }
+              auditResponse.revisionHumana.requerida = true;
+            }
+          } catch (adjErr: any) {
+            console.warn("No se pudo aplicar el perfil de Calidad:", adjErr?.message || adjErr);
+          }
+        }
+
+        // Reglas oficiales (PEC, anulación del puntaje, dictamen): siempre al final,
+        // después de la IA y de los aprendizajes. Ver src/utils/officialRules.ts.
+        finalizeOfficialScoring(auditResponse, resolvedRigidity);
+
+        auditResponse.learningUsed = learningRetrieval.selected.map((sel) => ({
+          id: sel.entry.id,
+          criterio: sel.entry.criterio,
+          similarity: sel.similarity
+        }));
+        await recordAuditForLearning(auditResponse, {
+          rawModelCriteria,
+          transcript: workingChat,
+          canal: effectiveCanal,
+          learningUsedIds: learningRetrieval.selected.map((s) => s.entry.id),
+          actor: options.actorEmail || "sistema"
+        });
 
         return auditResponse;
     };
 
     // Instant async job enqueue: returns jobId in <50ms so Cloud Run proxy never times out mid-audit
-    app.post("/api/audit/start", (req, res) => {
+    app.post("/api/audit/start", (req: AuthRequest, res) => {
       pruneExpiredJobs();
       const body = req.body || {};
       const hasInput = Boolean(
@@ -1651,6 +2084,8 @@ ${workingChat}
         try {
           const result = await executeAuditPipeline(body, {
             isAsyncJob: true,
+            actorEmail: req.user?.email || "",
+            canTrain: hasPermission(req.role, "entrenar"),
             onStage: (stage) => {
               const current = auditJobs.get(id);
               if (current && current.status === "processing") {
@@ -1709,9 +2144,27 @@ ${workingChat}
       });
     });
 
-    app.post("/api/audit", async (req, res) => {
+    // Aprendizaje supervisado: correcciones por criterio, aprobación, versiones,
+    // estadísticas y banco de pruebas (server/learningRoutes.ts).
+    registerLearningRoutes(app, {
+      runAudit: (body, opts) =>
+        executeAuditPipeline(body, {
+          isAsyncJob: true,
+          actorEmail: opts.actorEmail,
+          canTrain: false,
+          learningMode: opts.learningMode
+        }),
+      aiAvailable: () => getLlmProvidersStatus().providers.some((p) => p.configured),
+      botmakerAvailable: () => getIntegrationsStatus().some((c) => c.id === "botmaker" && c.configured)
+    });
+
+    app.post("/api/audit", async (req: AuthRequest, res) => {
       try {
-        const auditResponse = await executeAuditPipeline(req.body, { isAsyncJob: false });
+        const auditResponse = await executeAuditPipeline(req.body, {
+          isAsyncJob: false,
+          actorEmail: req.user?.email || "",
+          canTrain: hasPermission(req.role, "entrenar")
+        });
         res.json(auditResponse);
       } catch (error: any) {
         const mapped = mapAuditExceptionToHttp(error);
@@ -1808,7 +2261,7 @@ ${workingChat}
         autonomousState.trainingExamples = body.trainingExamples
           .map(sanitizeTrainingExample)
           .filter((x: TrainingChatExample | null): x is TrainingChatExample => Boolean(x))
-          .slice(0, 60);
+          .slice(0, MAX_TRAINING_EXAMPLES);
       }
     };
 
@@ -1963,7 +2416,13 @@ ${workingChat}
                   ? autonomousState.trainingExamples
                   : []
               },
-              { isAsyncJob: true }
+              {
+                isAsyncJob: true,
+                actorEmail: "motor-autonomo",
+                // La configuración del motor solo la cambia quien tiene permiso "motor" (supervisor o más).
+                canTrain: true,
+                learningMode: autonomousState.config.injectLearnedBackup ? "full" : "none"
+              }
             );
 
             auditResult.autonomousBatchId = runId;
@@ -2157,13 +2616,17 @@ ${workingChat}
     });
 
     // =========================================================================
-    // PROTECTED POSTGRESQL PERSISTENCE API (/api/db/*) - Firebase Auth Required
+    // PROTECTED POSTGRESQL PERSISTENCE API (/api/db/*) - requiere sesión iniciada
     // =========================================================================
     app.post("/api/db/bootstrap", requireAuth, async (req: AuthRequest, res) => {
       try {
         const userId = req.dbUser!.id;
         const body = req.body || {};
         const today = new Date().toISOString().split("T")[0];
+        // Cada parte se sincroniza solo si el rol tiene el permiso correspondiente.
+        const canAudit = hasPermission(req.role, "auditar");
+        const canTrainRole = hasPermission(req.role, "entrenar");
+        const canMotor = hasPermission(req.role, "motor");
 
         const [
           existingAudits,
@@ -2185,7 +2648,7 @@ ${workingChat}
 
         // Merge non-seed local audits into PostgreSQL if missing
         let finalAudits = existingAudits;
-        const clientAudits: StoredAuditSummary[] = Array.isArray(body.audits)
+        const clientAudits: StoredAuditSummary[] = canAudit && Array.isArray(body.audits)
           ? body.audits.filter(
               (a: any) =>
                 a &&
@@ -2206,7 +2669,7 @@ ${workingChat}
 
         // Merge training examples cleanly
         let finalTraining = existingTraining;
-        const clientTraining = Array.isArray(body.trainingExamples)
+        const clientTraining = canTrainRole && Array.isArray(body.trainingExamples)
           ? body.trainingExamples
               .map(sanitizeTrainingExample)
               .filter((x: TrainingChatExample | null): x is TrainingChatExample => Boolean(x))
@@ -2226,26 +2689,27 @@ ${workingChat}
           const s = body.settings;
           finalSettings = await upsertWorkspaceSettingsForUser(userId, {
             glossaryText:
-              typeof s.glossaryText === "string" && s.glossaryText.trim()
+              canTrainRole && typeof s.glossaryText === "string" && s.glossaryText.trim()
                 ? s.glossaryText
                 : OFFICIAL_GLOSSARY_BOT,
             promosText:
-              typeof s.promosText === "string" && s.promosText.trim()
+              canTrainRole && typeof s.promosText === "string" && s.promosText.trim()
                 ? s.promosText
                 : OFFICIAL_RETENTION_PROMOS,
-            keywordRigidity: sanitizeKeywordRigidityConfig(s.keywordRigidity),
+            keywordRigidity: sanitizeKeywordRigidityConfig(canTrainRole ? s.keywordRigidity : null),
             llmProvider: s.llmProvider === "copilot" ? "copilot" : "gemini",
             fallbackToGemini: s.fallbackToGemini !== false,
             injectLearnedBackup: s.injectLearnedBackup !== false,
             maxDailyBudgetUsd: Number(s.maxDailyBudgetUsd) || 5,
-            autonomousConfig: s.autonomousConfig
+            autonomousConfig: canMotor && s.autonomousConfig
               ? sanitizeAutonomousConfig(s.autonomousConfig, autonomousState.config)
               : null
           });
         }
 
-        // Sync saved settings back into active autonomous state
-        if (finalSettings) {
+        // El motor autónomo es uno solo para todo el servidor: solo lo reconfigura
+        // quien tiene permiso "motor" (supervisor o más). Antes cualquier login lo pisaba.
+        if (finalSettings && canMotor && canTrainRole) {
           if (finalSettings.glossaryText.trim()) {
             autonomousState.customGlossaryText = finalSettings.glossaryText;
           }
@@ -2263,7 +2727,7 @@ ${workingChat}
             syncAutonomousScheduler();
           }
         }
-        if (finalTraining.length > 0) {
+        if (finalTraining.length > 0 && canMotor) {
           autonomousState.trainingExamples = finalTraining;
         }
 
@@ -2293,6 +2757,7 @@ ${workingChat}
         let finalBackup = existingBackup;
         if (
           !finalBackup &&
+          canTrainRole &&
           body.latestBackup &&
           typeof body.latestBackup === "object" &&
           typeof body.latestBackup.glossaryText === "string" &&
@@ -2381,16 +2846,19 @@ ${workingChat}
         const userId = req.dbUser!.id;
         const body = req.body || {};
         const existing = await getWorkspaceSettingsForUser(userId);
+        // Glosario, promociones y rigidez: solo "entrenar". Motor y presupuesto: solo "motor".
+        const canTrainRole = hasPermission(req.role, "entrenar");
+        const canMotor = hasPermission(req.role, "motor");
         const merged: PersistedWorkspaceSettings = {
           glossaryText:
-            typeof body.glossaryText === "string"
+            canTrainRole && typeof body.glossaryText === "string"
               ? body.glossaryText
               : existing?.glossaryText || OFFICIAL_GLOSSARY_BOT,
           promosText:
-            typeof body.promosText === "string"
+            canTrainRole && typeof body.promosText === "string"
               ? body.promosText
               : existing?.promosText || OFFICIAL_RETENTION_PROMOS,
-          keywordRigidity: body.keywordRigidity
+          keywordRigidity: canTrainRole && body.keywordRigidity
             ? sanitizeKeywordRigidityConfig(body.keywordRigidity)
             : existing?.keywordRigidity || sanitizeKeywordRigidityConfig(null),
           llmProvider:
@@ -2402,18 +2870,22 @@ ${workingChat}
               ? body.fallbackToGemini
               : existing?.fallbackToGemini ?? true,
           injectLearnedBackup:
-            typeof body.injectLearnedBackup === "boolean"
+            canTrainRole && typeof body.injectLearnedBackup === "boolean"
               ? body.injectLearnedBackup
               : existing?.injectLearnedBackup ?? true,
           maxDailyBudgetUsd:
-            typeof body.maxDailyBudgetUsd === "number" && body.maxDailyBudgetUsd > 0
+            canMotor && typeof body.maxDailyBudgetUsd === "number" && body.maxDailyBudgetUsd > 0
               ? body.maxDailyBudgetUsd
               : existing?.maxDailyBudgetUsd ?? 5,
-          autonomousConfig: body.autonomousConfig
+          autonomousConfig: canMotor && body.autonomousConfig
             ? sanitizeAutonomousConfig(body.autonomousConfig, autonomousState.config)
             : existing?.autonomousConfig || null
         };
         const saved = await upsertWorkspaceSettingsForUser(userId, merged);
+        if (!(canMotor && canTrainRole)) {
+          // Se guarda la preferencia del usuario, pero el motor autónomo (global) no se toca.
+          return res.json({ ok: true, settings: saved });
+        }
         if (saved.glossaryText.trim()) {
           autonomousState.customGlossaryText = saved.glossaryText;
         }
@@ -2464,7 +2936,7 @@ ${workingChat}
             ? body.trainingExamples
                 .map(sanitizeTrainingExample)
                 .filter((x: TrainingChatExample | null): x is TrainingChatExample => Boolean(x))
-                .slice(0, 60)
+                .slice(0, MAX_TRAINING_EXAMPLES)
             : undefined,
           auditsAnalyzedCount: Number(body.auditsAnalyzedCount) || 0,
           avgHistoricalScorePct: Number(body.avgHistoricalScorePct) || 0,
@@ -2542,7 +3014,9 @@ ${workingChat}
         const message =
           err?.type === "entity.too.large"
             ? "El archivo adjunto supera el tamaño máximo permitido."
-            : err?.message || "Error interno del servidor API.";
+            : status < 500 && err?.message
+              ? err.message
+              : "Error interno del servidor API."; // no exponer detalles internos
         return res.status(status).json({ error: message });
       }
       return next(err);
@@ -2582,6 +3056,14 @@ ${workingChat}
       app.get('*', (_req, res) => {
         res.sendFile(path.join(distPath, 'index.html'));
       });
+    }
+
+    // Super root inicial (SUPERADMIN_USERNAME / SUPERADMIN_INITIAL_PASSWORD).
+    try {
+      await ensureSuperRoot();
+      await purgeExpiredSessions();
+    } catch (err: any) {
+      console.error("[auth] No se pudo preparar el usuario super root (¿Postgres configurado?):", err?.message || err);
     }
 
     const server = app.listen(PORT, "0.0.0.0", () => {
