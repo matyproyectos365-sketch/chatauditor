@@ -4,5 +4,39 @@ dist/
 coverage/
 .DS_Store
 *.log
+
+# --- Credenciales y variables de entorno ---
 .env*
 !.env.example
+*.pem
+*.key
+*.p12
+service-account*.json
+*-service-account*.json
+credentials*.json
+firebase-adminsdk*.json
+
+# --- Datos reales: auditorías, chats, operadores, clientes ---
+# (no se publican; la app no los necesita para funcionar)
+datos-reales/
+data/
+backups/
+*.backup.json
+*backup*.json
+training_examples*.json
+*.pdf
+*.csv
+*.xlsx
+*.xls
+*.eml
+# Capturas de conversaciones (las imágenes de la interfaz van dentro de src/)
+*.png
+*.jpg
+*.jpeg
+*.webp
+!src/**/*.png
+!src/**/*.jpg
+!src/**/*.svg
+
+# --- Artefactos de Google AI Studio (pueden contener chats subidos) ---
+.aistudio/

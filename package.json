@@ -8,7 +8,11 @@
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
     "start": "node dist/server.cjs",
     "clean": "rm -rf dist",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "node --import tsx --test --test-concurrency=1 tests/*.test.ts",
+    "check:publish": "node scripts/check-sensitive.mjs",
+    "check:gemini": "node scripts/check-gemini.mjs",
+    "root:reset": "node --import tsx scripts/reset-root.ts"
   },
   "dependencies": {
     "@google/genai": "^3.3.0",
@@ -17,8 +21,7 @@
     "dotenv": "^17.2.3",
     "drizzle-orm": "^0.45.4",
     "express": "^4.21.2",
-    "firebase": "^13.4.0",
-    "firebase-admin": "^14.5.1",
+    "fflate": "^0.8.3",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
     "lucide-react": "^0.546.0",
