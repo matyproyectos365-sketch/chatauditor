@@ -28,6 +28,7 @@ import { SentimentHeatmap } from './components/SentimentHeatmap';
 import { PerformanceTrendChart } from './components/PerformanceTrendChart';
 import { ExecutiveMonthlyReport, getAvailableAuditMonths } from './components/ExecutiveMonthlyReport';
 import { TrendsDateRangeBar } from './components/TrendsDateRangeBar';
+import { ComboOutcomeDashboard } from './components/ComboOutcomeDashboard';
 import { CriticalErrorsSummary } from './components/CriticalErrorsSummary';
 import { OperatorRanking } from './components/OperatorRanking';
 import { GlossaryManager, DEFAULT_GLOSSARY, DEFAULT_PROMOS } from './components/GlossaryManager';
@@ -1623,6 +1624,7 @@ export default function App() {
               availableMonths={availableTrendsMonths}
               onChange={(from, to) => setTrendsRange({ from, to })}
             />
+            <ComboOutcomeDashboard refreshTrigger={storageVersion} fromMonth={trendsRange.from} toMonth={trendsRange.to} />
             <ExecutiveMonthlyReport
               currentAudit={auditResult}
               refreshTrigger={storageVersion}
