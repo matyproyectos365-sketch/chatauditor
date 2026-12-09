@@ -40,3 +40,6 @@ training_examples*.json
 
 # --- Artefactos de Google AI Studio (pueden contener chats subidos) ---
 .aistudio/
+
+# Logo de la marca (sí va al repo)
+!public/logo-365.png

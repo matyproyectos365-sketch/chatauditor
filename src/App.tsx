@@ -29,6 +29,7 @@ import { PerformanceTrendChart } from './components/PerformanceTrendChart';
 import { ExecutiveMonthlyReport, getAvailableAuditMonths } from './components/ExecutiveMonthlyReport';
 import { TrendsDateRangeBar } from './components/TrendsDateRangeBar';
 import { ComboOutcomeDashboard } from './components/ComboOutcomeDashboard';
+import { ThemeToggle } from './components/ThemeToggle';
 import { CriticalErrorsSummary } from './components/CriticalErrorsSummary';
 import { OperatorRanking } from './components/OperatorRanking';
 import { GlossaryManager, DEFAULT_GLOSSARY, DEFAULT_PROMOS } from './components/GlossaryManager';
@@ -1504,6 +1505,7 @@ export default function App() {
                     {ROLE_LABELS[role]}
                   </span>
                 )}
+                <ThemeToggle />
                 <button
                   type="button"
                   onClick={() => setShowPasswordDialog(true)}
