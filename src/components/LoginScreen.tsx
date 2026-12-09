@@ -38,6 +38,7 @@ export const LoginScreen: React.FC = () => {
         className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4"
       >
         <div className="text-center space-y-1">
+          <img src="/logo-365.png" alt="365" width={72} height={72} className="mx-auto mb-2 w-[72px] h-[72px] object-contain" />
           <h1 className="text-lg font-bold">AuditIA</h1>
           <p className="text-sm text-slate-600">Ingresá con tu usuario y contraseña.</p>
         </div>
