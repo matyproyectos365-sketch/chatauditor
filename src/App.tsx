@@ -95,7 +95,9 @@ import {
   Search,
   BookOpenCheck,
   KeyRound,
-  LogOut
+  LogOut,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { exportChatAuditPDF } from './utils/pdfExport';
@@ -238,6 +240,8 @@ export default function App() {
   // Con contraseña temporal no se carga nada de la app hasta que elija una propia.
   const user = sessionUser && !sessionUser.mustChangePassword ? sessionUser : null;
   const [showPasswordDialog, setShowPasswordDialog] = useState(false);
+  // Datos de la Gestión BO: plegado por defecto (la IA los completa desde el chat).
+  const [showMetaForm, setShowMetaForm] = useState(false);
   const [activeTab, setActiveTab] = useState<
     'AUDIT' | 'RANKING' | 'CRITICAL_ERRORS' | 'TRENDS' | 'SELF_TRAINING' | 'AUTONOMOUS' | 'USERS'
   >('RANKING');
@@ -1340,8 +1344,7 @@ export default function App() {
             }}
             className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
-            <img src="/logo-365.png" alt="" width={28} height={28} className="w-7 h-7 object-contain" />
-            AuditIA BO
+            <img src="/logo-365.png" alt="AuditIA - Inicio" width={32} height={32} className="w-8 h-8 object-contain" />
           </a>
 
 
@@ -1750,28 +1753,35 @@ export default function App() {
                 transition={{ duration: 0.16 }}
                 className="max-w-5xl mx-auto space-y-8"
               >
-                {/* Encabezado compacto: la explicación queda plegada */}
-                <details className="group max-w-3xl text-xs text-slate-500">
-                  <summary className="cursor-pointer select-none list-none font-medium hover:text-slate-700">
-                    Auditoría Operador en BOT · Solicitud de baja · Gestiones BO
-                    <span className="ml-1 text-slate-400 group-open:hidden">(ver ayuda)</span>
-                  </summary>
-                  <p className="mt-1 leading-relaxed text-slate-600">
-                    Pega la conversación o sube una captura de pantalla para completar automáticamente el formulario oficial con evaluación de errores críticos, SLA, ortografía, procesos y sistemas.
-                  </p>
-                </details>
-
                 {/* Form Metadata Pre-fill Card (Replicating the 9 header fields) */}
                 <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-200">
-                    <h2 className="text-sm font-semibold text-slate-900">
-                      Datos de la Gestión BO
-                    </h2>
-                    <span className="text-xs text-slate-500">
-                      La IA completará o ajustará estos campos si detecta datos en el chat
-                    </span>
+                  <div
+                    className={`flex items-center justify-between gap-3 ${showMetaForm ? 'pb-3 border-b border-slate-200' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setShowMetaForm((v) => !v)}
+                      className="min-w-0 text-left cursor-pointer"
+                      aria-expanded={showMetaForm}
+                    >
+                      <h2 className="text-sm font-semibold text-slate-900">Datos de la Gestión BO</h2>
+                      <p className="text-xs text-slate-500 truncate">
+                        {showMetaForm
+                          ? 'La IA completará o ajustará estos campos si detecta datos en el chat'
+                          : `${metadata.operadorAuditado || 'Sin operador'} · ${metadata.canalAuditado || 'Sin canal'} · ${metadata.fechaConversacion || 'Sin fecha'}`}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowMetaForm((v) => !v)}
+                      className="p-2 text-slate-500 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors cursor-pointer shrink-0"
+                      aria-label={showMetaForm ? 'Contraer datos de la gestión' : 'Expandir datos de la gestión'}
+                    >
+                      {showMetaForm ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    </button>
                   </div>
 
+                  {showMetaForm && (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     <div className="lg:col-span-2">
                       <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -1990,6 +2000,7 @@ export default function App() {
                       </select>
                     </div>
                   </div>
+                  )}
                 </div>
 
                 {/* Glossary, Retention Promos & Keyword Rigidity Manager */}
