@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertCircle, KeyRound, Loader2, LogIn, LogOut, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { ThemeToggle } from './ThemeToggle';
 
 const inputCls =
   'w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/30 focus:border-brand-blue';
@@ -35,8 +36,9 @@ export const LoginScreen: React.FC = () => {
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex items-center justify-center px-4">
       <form
         onSubmit={submit}
-        className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4"
+        className="relative w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4"
       >
+        <ThemeToggle className="absolute top-3 right-3" />
         <div className="text-center space-y-1">
           <img src="/logo-365.png" alt="365" width={72} height={72} className="mx-auto mb-2 w-[72px] h-[72px] object-contain" />
           <h1 className="text-lg font-bold">AuditIA</h1>
