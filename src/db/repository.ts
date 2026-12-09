@@ -1,5 +1,6 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from './index.ts';
+import { resolveActivePromosText } from '../utils/promosVersion.ts';
 import {
   audits,
   autonomousRuns,
@@ -264,7 +265,8 @@ export async function getWorkspaceSettingsForUser(
 
     return {
       glossaryText: row.glossaryText,
-      promosText: row.promosText,
+      // Una copia sin editar de una base oficial anterior se sirve ya actualizada.
+      promosText: resolveActivePromosText(row.promosText).text,
       keywordRigidity: row.keywordRigidity as KeywordRigidityConfig,
       llmProvider: row.llmProvider === 'copilot' ? 'copilot' : 'gemini',
       fallbackToGemini: Boolean(row.fallbackToGemini),

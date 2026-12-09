@@ -126,7 +126,7 @@ OBSERVACIONES GENERALES OBLIGATORIAS (APLICAN A TODOS LOS CANALES Y COMBOS)
 - No quiere abonar Abono Suscriptor: Solo puede ser cargado con cierre FAVORABLE. Si el cliente no acepta las herramientas ofrecidas, el operador deberá indagar el verdadero motivo de baja e identificarlo en el ticket de CRM. Si el cliente manifiesta que para continuar quiere la devolución y la bonificación (solo si lo manifiesta), se podrán otorgar ambas (dev. + bonif.). Si acepta una herramienta optativa pero pide devolución, se puede otorgar la herramienta + devolución.
 - Mudanza fuera del ámbito de distribución: Solo puede ser cargado con cierre FAVORABLE. Si no acepta ninguna herramienta, indagar por qué no acepta el servicio e identificar ese motivo en el ticket de CRM.
 - Suscripción sin consentimiento (Papel/Revistas): Si recibió el diario y/o tiene consumos en la tarjeta, ofrecer las herramientas de este motivo. Si no recibió el diario ni la tarjeta, realizar el escalonamiento de Problemas de servicio.
-- En Segmentos A, B y C (01.10.2026) y Papel se debe ofrecer COMO MÍNIMO 1 Herramienta Optativa tras las obligatorias; en Digital (Clarín+Olé, Elle Digital, Olé Digital) y Revistas AGEA Papel se deben ofrecer COMO MÍNIMO 2 Herramientas Optativas (excepto cuando se indique otra cantidad específica).
+- En Segmentos A, B y C (01.10.2026, los 3 canales) y Papel se debe ofrecer COMO MÍNIMO 1 Herramienta Optativa tras las obligatorias; en Digital (Clarín+Olé, Elle Digital, Olé Digital) y Revistas AGEA Papel se deben ofrecer COMO MÍNIMO 2 Herramientas Optativas (excepto cuando se indique otra cantidad específica).
 - PRODUCTO DESCATALOGADO (CLARÍN DIGITAL -> CLARÍN.COM): Siempre que el cliente tenga "Clarín Digital" en sistemas, se debe dar de baja Clarín Digital y dar de alta nuevamente el servicio como "Clarín.com", ya que Clarín Digital se encuentra descatalogado y el servicio actual vigente es Clarín.com.
 
 ====================================================================
@@ -189,18 +189,24 @@ SEGMENTO C: Clarin.com / Clarín Digital Mensual — COMBO 2 y 3 (Con 365 Clási
    - Carga Paywall: Retención $400 x 9 meses.
    - Carga CRM: Disconformidad Abono Suscriptor - Cliente reclama bonificación - Bonificación por 9 meses al 100%.
 
-[HERRAMIENTAS OPTATIVAS COMBO 2 y 3 (LOS 3 CANALES — MÍNIMO 1)]
+[HERRAMIENTAS OPTATIVAS COMBO 2 y 3 — DESDE 01.10.2026 (IGUALES EN LOS 3 CANALES: WA OUT/CALL OUT, WA IN y WA ME — MÍNIMO 1)]
 - CLARIN.COM $400 x 6 MESES + TARJETA VIRTUAL (Carga: Paywall Clarín - Retención C1 + 365 Virtual - Retención $400 por 6 meses) o CLARIN.COM $400 x 6 MESES (no otorga credencial; Carga: Paywall Clarín - Retención clarin.com - Retención $400 x 6 meses).
-- CLARIN.COM 50% x 6 MESES (no otorga credencial; Carga: Paywall Clarín - Retencion Clarin.com - Retención 6 meses al 50%).
 - CLARÍN + OLÉ $590 x 6 MESES (no otorga credencial; Carga: Paywall Olé - Retención Clarín+Olé - Retención $590 x 6 meses).
-- SOLO TARJETA 50% x 4 MESES -> [Elle Digital + 365 Clásica o Plus] o [Elle Digital + 365 Clásica + 2 ADICIONALES] + CLARIN.COM bonificado al 100% (intranet p=25893) + REVENTA DEL CLUB.
-- SOLO TARJETA $590 x 6 MESES -> [Elle Digital + 365 Clásica o Plus] o [Elle Digital + 365 Clásica + 2 ADICIONALES] + CLARIN.COM BONIFICADO AL 100% (intranet p=25893) + REVENTA DEL CLUB.
+- SOLO TARJETA $590 x 6 MESES -> [Elle Digital + 365 Clásica o Plus + 2 ADICIONALES] (Carga Clásica: Digital Elle - Retencion Tarjeta con Adicional - $590 x 6 meses | Carga Plus: Digital Elle - Elle Digital Plus - $590 x 6 meses) + CLARIN.COM BONIFICADO AL 100% (intranet p=25893) + REVENTA DEL CLUB.
 - OLÉ DIGITAL $250 x 6 MESES (no otorga credencial; Carga: Paywall Olé - Retención Olé - Retención OleD $250 x 6 meses).
 - OLÉ DIGITAL $500 x 6 MESES + 365 Clásica + ABONO SUSCRIPTOR + REVENTA DEL CLUB (Carga: Paywall Olé - Retención Olé Clásica - Retención OleD $500 x 6 meses).
 - CLARIN.COM ANUAL $6300 (no otorga credencial; Carga: Paywall Clarín - Retención Combo anual - Clarin.com Anual $6300).
 - OLÉ DIGITAL ANUAL $4800 (no otorga credencial; Carga: Paywall Olé - Retención Olé anual - Olé Digital Anual $4800).
 - CLARIN.COM ANUAL $10800 + 365 Clásica + REVENTA DEL CLUB (Carga: Paywall Clarín - Retención C2 Anual - Clarin.com + 365 Anual $10800).
-- CAMBIO DE PRODUCTO SEGÚN INTERÉS DEL CLIENTE: Cambio a producto papel (con dto. en DIARIOS Y REVISTAS papel AGEA): Carga Club - Club Inicial - 50% por 3 meses + REVENTA DEL CLUB.
+- CAMBIO DE PRODUCTO SEGÚN INTERÉS DEL CLIENTE: Cambio a producto papel (con dto. en DIARIOS Y REVISTAS papel AGEA): Carga Club - Club Inicial - 50% por 3 meses + REVENTA DEL CLUB (en caso de que corresponda).
+- IMPORTANTE (cambio del 01.10.2026): "CLARIN.COM 50% x 6 MESES" y "SOLO TARJETA 50% x 4 MESES" YA NO FIGURAN en el cuadro de Combo 2 y 3 de ninguno de los 3 canales. Solo eran optativas en el cuadro anterior (Reten OUT desde 01.04.2026). En chats desde el 01.10.2026 no cuentan como optativa válida para Combo 2 y 3.
+
+[VIGENCIA — CHATS ANTERIORES AL 01.10.2026]
+- Para Clarin.com Combo 2 y 3 rige el cuadro Reten OUT desde 01.04.2026: obligatorias $590 x 6 + 365 + Abono -> $1220 x 9 + 365 + Bonif. 100% Abono x 9 -> $400 x 9 + 365 + Bonif. 100% Abono x 9 (+ Reventa del Club). Optativas: CLARIN.COM $400 x 6 (+TV o sin credencial); CLARIN.COM 50% x 6 (sin credencial); CLARÍN + OLÉ $590 x 6; SOLO TARJETA 50% x 4 [Elle + 365 Clásica o Plus] o [Elle + 365 Clásica + 2 adicionales] + Clarin.com 100% + Reventa; SOLO TARJETA $590 x 6 [Elle + 365 Clásica o Plus] o [Elle + 365 Clásica + 2 adicionales] + Clarin.com 100% + Reventa; OLÉ $250 x 6; OLÉ $500 x 6 + 365 + Abono; CLARIN.COM ANUAL $6300; OLÉ ANUAL $4800; CLARIN.COM ANUAL $10800 + 365; Cambio a papel.
+- Los Segmentos A y B (Clarin.com C1 "Viene con precio lista" / "Viene con promo") y la diferencia WA ME rigen desde el 01.10.2026.
+
+[RESTO DE LOS PRODUCTOS/COMBOS — LOS 3 CANALES]
+- En WA OUT/CALL OUT, WA IN y WA ME, para el resto de los productos/combos se aplican los cuadros de retención habituales (Clarín+Olé Digital, Solo Tarjeta/Elle, Olé Digital, Papel y Revistas, detallados abajo) con sus optativas. El canal NO cambia esas herramientas.
 
 ====================================================================
 CUADRO DE ACCIONES POR RETENCIONES EN DIGITAL (CARGA EN SISTEMAS)
