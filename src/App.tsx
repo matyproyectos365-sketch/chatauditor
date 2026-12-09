@@ -240,7 +240,7 @@ export default function App() {
   const [showPasswordDialog, setShowPasswordDialog] = useState(false);
   const [activeTab, setActiveTab] = useState<
     'AUDIT' | 'RANKING' | 'CRITICAL_ERRORS' | 'TRENDS' | 'SELF_TRAINING' | 'AUTONOMOUS' | 'USERS'
-  >('AUDIT');
+  >('RANKING');
   // Pestañas según permisos del rol: si la actual no está permitida, ir a la primera que sí.
   const tabAllowed = (tab: typeof activeTab): boolean => {
     switch (tab) {
@@ -258,7 +258,7 @@ export default function App() {
   };
   useEffect(() => {
     if (!role || tabAllowed(activeTab)) return;
-    const fallback = (['AUDIT', 'RANKING', 'CRITICAL_ERRORS', 'TRENDS'] as const).find((t) => tabAllowed(t));
+    const fallback = (['RANKING', 'AUDIT', 'CRITICAL_ERRORS', 'TRENDS'] as const).find((t) => tabAllowed(t));
     if (fallback) setActiveTab(fallback);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, role]);
@@ -1335,7 +1335,7 @@ export default function App() {
             href="#top"
             onClick={(e) => {
               e.preventDefault();
-              setActiveTab('AUDIT');
+              setActiveTab('RANKING');
             }}
             className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
@@ -1747,18 +1747,16 @@ export default function App() {
                 transition={{ duration: 0.16 }}
                 className="max-w-5xl mx-auto space-y-8"
               >
-                {/* Hero / Title */}
-                <div className="space-y-2 max-w-3xl">
-                  <p className="text-xs font-medium text-slate-500">
+                {/* Encabezado compacto: la explicación queda plegada */}
+                <details className="group max-w-3xl text-xs text-slate-500">
+                  <summary className="cursor-pointer select-none list-none font-medium hover:text-slate-700">
                     Auditoría Operador en BOT · Solicitud de baja · Gestiones BO
-                  </p>
-                  <h1 className="text-3xl font-bold tracking-tight text-slate-900 text-balance">
-                    Auditoría de Calidad para Chats BO
-                  </h1>
-                  <p className="text-sm text-slate-600 leading-relaxed">
+                    <span className="ml-1 text-slate-400 group-open:hidden">(ver ayuda)</span>
+                  </summary>
+                  <p className="mt-1 leading-relaxed text-slate-600">
                     Pega la conversación o sube una captura de pantalla para completar automáticamente el formulario oficial con evaluación de errores críticos, SLA, ortografía, procesos y sistemas.
                   </p>
-                </div>
+                </details>
 
                 {/* Form Metadata Pre-fill Card (Replicating the 9 header fields) */}
                 <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-5">
