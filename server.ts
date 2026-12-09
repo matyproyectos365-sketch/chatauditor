@@ -92,6 +92,7 @@ import {
 import { renderHumanProfileBlock, applyHumanPrior, humanPriorEnabled, type HumanProfile } from "./src/learning/humanProfile.ts";
 import { renderCalibrationBlock, type CalibrationReport } from "./src/learning/calibration.ts";
 import { buildHumanReviewFlags } from "./src/utils/evidenceCheck.ts";
+import { ensureBaseSchema } from "./src/db/baseSchema.ts";
 import {
   createAppUser,
   createSession,
@@ -3060,7 +3061,13 @@ ${workingChat}
 
     // Super root inicial (SUPERADMIN_USERNAME / SUPERADMIN_INITIAL_PASSWORD).
     try {
-      await ensureSuperRoot();
+      // Una base nueva y vacía (primer arranque en Render) crea sus tablas sola.
+      await ensureBaseSchema();
+      // SUPERADMIN_RESET_ON_START=true: recuperar el root sin consola (ej. plan gratis de Render).
+      // Restablece la contraseña a SUPERADMIN_INITIAL_PASSWORD en cada arranque: sacala después.
+      const resetRoot = String(process.env.SUPERADMIN_RESET_ON_START || "").toLowerCase() === "true";
+      if (resetRoot) console.warn("[auth] SUPERADMIN_RESET_ON_START activo: se restablece el super root. Quitá la variable después de entrar.");
+      await ensureSuperRoot({ force: resetRoot });
       await purgeExpiredSessions();
     } catch (err: any) {
       console.error("[auth] No se pudo preparar el usuario super root (¿Postgres configurado?):", err?.message || err);
