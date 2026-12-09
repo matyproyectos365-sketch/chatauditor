@@ -1330,116 +1330,20 @@ export default function App() {
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
       {/* Top Bar Contract: 3 clean single-line zones */}
       <header className="sticky top-0 z-50 bg-white border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 lg:gap-5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6">
+          <div className="h-14 flex items-center justify-between gap-3">
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
               setActiveTab('RANKING');
             }}
-            className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
+            <img src="/logo-365.png" alt="" width={28} height={28} className="w-7 h-7 object-contain" />
             AuditIA BO
           </a>
 
-          <nav className="flex items-center gap-3 lg:gap-4 text-xs lg:text-[13px] font-medium min-w-0 overflow-x-auto">
-            {can('auditar') && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('AUDIT')}
-                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeTab === 'AUDIT'
-                    ? 'border-brand-blue text-slate-900 font-semibold'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Auditar Chat
-              </button>
-            )}
-            {can('ver') && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('RANKING')}
-                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeTab === 'RANKING'
-                    ? 'border-brand-blue text-slate-900 font-semibold'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Ranking
-              </button>
-            )}
-            {can('ver') && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('CRITICAL_ERRORS')}
-                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeTab === 'CRITICAL_ERRORS'
-                    ? 'border-brand-blue text-slate-900 font-semibold'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Errores Críticos
-              </button>
-            )}
-            {can('ver') && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('TRENDS')}
-                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeTab === 'TRENDS'
-                    ? 'border-brand-blue text-slate-900 font-semibold'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Tendencias
-              </button>
-            )}
-            {can('entrenar') && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('SELF_TRAINING')}
-                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
-                  activeTab === 'SELF_TRAINING'
-                    ? 'border-brand-blue text-slate-900 font-semibold'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                <span>Autoalimentación IA</span>
-                {trainingExamples.filter((e) => e.active).length > 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-mono font-bold text-brand-blue">
-                    {trainingExamples.filter((e) => e.active).length}
-                  </span>
-                )}
-              </button>
-            )}
-            {can('motor') && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('AUTONOMOUS')}
-                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeTab === 'AUTONOMOUS'
-                    ? 'border-brand-blue text-slate-900 font-semibold'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Autonomía IA
-              </button>
-            )}
-            {can('usuarios') && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('USERS')}
-                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeTab === 'USERS'
-                    ? 'border-brand-blue text-slate-900 font-semibold'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Usuarios
-              </button>
-            )}
-          </nav>
 
           <div className="flex items-center gap-2.5 shrink-0">
             {can('motor') && (
@@ -1527,6 +1431,105 @@ export default function App() {
               </div>
             ) : null}
           </div>
+          </div>
+          <nav aria-label="Secciones" className="no-scrollbar -mb-px flex items-center gap-1 overflow-x-auto text-[13px] font-medium">
+            {can('auditar') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('AUDIT')}
+                className={`px-3 py-2.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeTab === 'AUDIT'
+                    ? 'border-brand-blue text-slate-900 font-semibold'
+                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Auditar Chat
+              </button>
+            )}
+            {can('ver') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('RANKING')}
+                className={`px-3 py-2.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeTab === 'RANKING'
+                    ? 'border-brand-blue text-slate-900 font-semibold'
+                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Ranking
+              </button>
+            )}
+            {can('ver') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('CRITICAL_ERRORS')}
+                className={`px-3 py-2.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeTab === 'CRITICAL_ERRORS'
+                    ? 'border-brand-blue text-slate-900 font-semibold'
+                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Errores Críticos
+              </button>
+            )}
+            {can('ver') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('TRENDS')}
+                className={`px-3 py-2.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeTab === 'TRENDS'
+                    ? 'border-brand-blue text-slate-900 font-semibold'
+                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Tendencias
+              </button>
+            )}
+            {can('entrenar') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('SELF_TRAINING')}
+                className={`px-3 py-2.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
+                  activeTab === 'SELF_TRAINING'
+                    ? 'border-brand-blue text-slate-900 font-semibold'
+                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <span>Autoalimentación IA</span>
+                {trainingExamples.filter((e) => e.active).length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-mono font-bold text-brand-blue">
+                    {trainingExamples.filter((e) => e.active).length}
+                  </span>
+                )}
+              </button>
+            )}
+            {can('motor') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('AUTONOMOUS')}
+                className={`px-3 py-2.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeTab === 'AUTONOMOUS'
+                    ? 'border-brand-blue text-slate-900 font-semibold'
+                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Autonomía IA
+              </button>
+            )}
+            {can('usuarios') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('USERS')}
+                className={`px-3 py-2.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeTab === 'USERS'
+                    ? 'border-brand-blue text-slate-900 font-semibold'
+                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Usuarios
+              </button>
+            )}
+          </nav>
         </div>
       </header>
 
