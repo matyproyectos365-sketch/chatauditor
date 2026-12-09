@@ -114,10 +114,10 @@ export function normalizeCanalAuditado(rawChannel?: string): string {
   if (/\b(?:mail|e-?mail|correo|gmail|outlook|imap|smtp)\b/.test(lower)) {
     return 'Mail';
   }
-  if (/\bwame\b|\bwa\.me\b|\bwhatsapp[\s_-]*me\b/.test(lower)) {
+  if (/\bwame\b|\bwa\.me\b|\bwa[\s_-]+me\b|\bwhatsapp[\s_-]*me\b/.test(lower)) {
     return 'WhatsApp WAme';
   }
-  if (/\b(?:wa[\s_-]*out|whatsapp[\s_-]*out|call[\s_-]*out)\b/.test(lower)) {
+  if (/\b(?:wa[\s_-]*out|whatsapp[\s_-]*out|call[\s_-]*out|reten(?:ci[oó]n)?[\s_-]*out)\b|\bout[\s_-]*\(?\s*bot[oó]n/.test(lower)) {
     return 'WhatsApp OUT';
   }
   if (/\bwebchat\b/.test(lower)) {

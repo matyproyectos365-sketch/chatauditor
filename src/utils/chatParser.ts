@@ -317,8 +317,8 @@ export function detectChannelFromTranscript(rawText: string, fileName?: string):
   const headerMatch = rawText.match(/(?:cabecera\s+pdf|canal)\s*:\s*([^\n]+)/i);
   const checkStr = headerMatch ? headerMatch[1].toLowerCase() : rawText.slice(0, 600).toLowerCase();
   if (/\b(?:mail|e-?mail|correo(?:\s+electr[oó]nico)?)\b/.test(checkStr)) return 'Mail';
-  if (/\bwame\b|\bwa\.me\b|\bwhatsapp\s*me\b/.test(checkStr)) return 'WhatsApp WAme';
-  if (/\bwhatsapp\s*out\b|\bwa\s*out\b|\bcall\s*out\b/.test(checkStr)) return 'WhatsApp OUT';
+  if (/\bwame\b|\bwa\.me\b|\bwa[\s_-]+me\b|\bwhatsapp\s*me\b/.test(checkStr)) return 'WhatsApp WAme';
+  if (/\bwhatsapp\s*out\b|\bwa\s*out\b|\bcall\s*out\b|\breten(?:ci[oó]n)?\s*out\b|\bout\s*\(?\s*bot[oó]n/.test(checkStr)) return 'WhatsApp OUT';
   if (/\bwhatsapp\s*in\b|\bwa\s*in\b/.test(checkStr)) return 'WhatsApp IN';
   if (/\bwebchat\b/.test(checkStr)) return 'Webchat';
   return undefined;

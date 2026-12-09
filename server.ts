@@ -92,6 +92,8 @@ import {
 import { renderHumanProfileBlock, applyHumanPrior, humanPriorEnabled, type HumanProfile } from "./src/learning/humanProfile.ts";
 import { renderCalibrationBlock, type CalibrationReport } from "./src/learning/calibration.ts";
 import { buildHumanReviewFlags } from "./src/utils/evidenceCheck.ts";
+import { resolveActivePromosText } from "./src/utils/promosVersion.ts";
+import { renderChannelPromoBlock, enforceChannelBase } from "./src/utils/retentionChannel.ts";
 import { ensureBaseSchema } from "./src/db/baseSchema.ts";
 import {
   createAppUser,
@@ -1165,12 +1167,16 @@ async function startServer() {
           canTrain && customGlossaryText && String(customGlossaryText).trim()
             ? String(customGlossaryText)
             : OFFICIAL_GLOSSARY_BOT;
+        // Si el texto recibido es una copia sin editar de una base oficial anterior,
+        // se usa la base oficial vigente (antes quedaba congelada la copia vieja).
         const activePromos =
           canTrain && customPromosText && String(customPromosText).trim()
-            ? String(customPromosText)
+            ? resolveActivePromosText(String(customPromosText)).text
             : OFFICIAL_RETENTION_PROMOS;
 
         const isMailChannel = effectiveCanal === "Mail";
+        // Cuadro de retención según el canal (WA OUT/CALL out, WA IN o WA ME), decidido en código.
+        const channelPromoBlock = renderChannelPromoBlock(effectiveCanal, metadata?.fechaConversacion);
 
         // Autoalimentación: en vez de mandar los últimos 10 casos, se eligen los más
         // parecidos a este chat y se agregan los errores que el auditor corrige seguido.
@@ -1252,6 +1258,8 @@ Esta interacción corresponde al canal asincrónico **Mail (Correo Electrónico)
 `
     : ""
 }
+
+${channelPromoBlock}
 
 # REGLAS ESTRICTAS DE LECTURA Y AUDITORÍA
 - **Prioridad absoluta:** Antes de emitir cualquier juicio sobre una oferta o un error, consulta primero la Base de Promociones (correspondiente al canal auditado, producto/combo del cliente —Clarin.com, Clarín+Olé Digital, Solo Tarjeta/Elle, Olé Digital, Papel o Revistas— y motivo de baja) y el Glosario de Calidad adjuntos.
@@ -1851,10 +1859,13 @@ ${workingChat}
         );
 
         // Normalize canalAuditado, header fields, and all 6 evaluation blocks + qaReport before scoring
+        // Si el auditor eligió el canal, manda ese: la IA no puede cambiarlo (cambiaría el cuadro de promos).
         const resolvedCanal =
           effectiveCanal === "Mail"
             ? "Mail"
-            : CANALES_LIST.includes(normalizeCanalAuditado(auditResponse.canalAuditado))
+            : metadataChannelRaw && CANALES_LIST.includes(metadataChannelRaw)
+              ? metadataChannelRaw
+              : CANALES_LIST.includes(normalizeCanalAuditado(auditResponse.canalAuditado))
               ? normalizeCanalAuditado(auditResponse.canalAuditado)
               : effectiveCanal;
         auditResponse.canalAuditado = resolvedCanal;
@@ -2006,6 +2017,28 @@ ${workingChat}
           auditResponse.revisionHumana = buildHumanReviewFlags(auditResponse, workingChat, calibration);
         } catch (flagErr: any) {
           console.warn("No se pudo armar la revisión de evidencia:", flagErr?.message || flagErr);
+        }
+
+        // El cuadro de promociones lo define el canal. Si la IA evaluó con el cuadro de
+        // otro canal, se corrige el dato y se pide revisión humana de Gestión de retención.
+        try {
+          const channelCheck = enforceChannelBase(auditResponse, resolvedCanal, auditResponse.fechaConversacion);
+          if (channelCheck.corregida) {
+            const rh =
+              auditResponse.revisionHumana && typeof auditResponse.revisionHumana === "object"
+                ? auditResponse.revisionHumana
+                : (auditResponse.revisionHumana = { requerida: false, motivos: [], evidencia: [] });
+            if (!Array.isArray(rh.motivos)) rh.motivos = [];
+            rh.motivos.push({
+              criterio: "conocimientoProcesos.gestionDeRetencion",
+              label: "Gestión de retención",
+              motivo: `La IA evaluó las promociones con el cuadro "${channelCheck.usadaPorIA}", pero el canal ${resolvedCanal} usa "${channelCheck.decision.base}". Revisar si el resultado de retención cambia.`,
+              prioridad: "alta"
+            });
+            rh.requerida = true;
+          }
+        } catch (chErr: any) {
+          console.warn("No se pudo verificar el cuadro por canal:", chErr?.message || chErr);
         }
 
         // Ajuste al criterio de Calidad: en criterios no críticos que Calidad casi nunca
