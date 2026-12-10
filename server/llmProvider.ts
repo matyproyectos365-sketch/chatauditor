@@ -341,6 +341,9 @@ export async function generateAuditJsonWithProvider(params: {
         thinkingConfig: {
           thinkingLevel: params.ThinkingLevelEnum.LOW
         },
+        // Mismo chat → mismo formulario: sin esto Gemini usa su temperatura por defecto
+        // (alta) y cada carga del mismo monitoreo puede dar respuestas distintas.
+        ...geminiAuditSampling(),
         responseMimeType: 'application/json',
         responseSchema: params.geminiSchema
       }
@@ -371,3 +374,18 @@ export async function generateAuditJsonWithProvider(params: {
     }
   };
 }
+
+/**
+ * Parámetros de muestreo de la auditoría con Gemini. Temperatura baja y semilla fija para
+ * que el mismo chat dé el mismo resultado. Se pueden cambiar sin tocar código con
+ * GEMINI_AUDIT_TEMPERATURE (0 a 2) y GEMINI_AUDIT_SEED (entero; vacío = sin semilla).
+ */
+export function geminiAuditSampling(env: NodeJS.ProcessEnv = process.env): { temperature: number; seed?: number } {
+  const t = Number(env.GEMINI_AUDIT_TEMPERATURE);
+  const temperature = env.GEMINI_AUDIT_TEMPERATURE !== undefined && env.GEMINI_AUDIT_TEMPERATURE !== '' && Number.isFinite(t) && t >= 0 && t <= 2 ? t : 0.1;
+  const rawSeed = env.GEMINI_AUDIT_SEED;
+  if (rawSeed !== undefined && rawSeed.trim() === '') return { temperature };
+  const seed = rawSeed === undefined ? 2026 : Number(rawSeed);
+  return Number.isInteger(seed) ? { temperature, seed } : { temperature };
+}
+
