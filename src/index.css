@@ -189,3 +189,31 @@ html.dark .text-amber-900\/80, html.dark .text-amber-800\/80, html.dark .text-am
 /* Barra de pestañas: se puede deslizar en pantallas chicas sin mostrar la barra de scroll. */
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* =====================================================================
+   MODO CLARO (sin clase "dark"): más contraste y separación.
+   - Fondo de página un poco más gris para que las tarjetas blancas se despeguen.
+   - Textos grises secundarios más oscuros (se leían lavados).
+   - Bordes un poco más marcados y una sombra suave en las tarjetas.
+   - Textos de 10-11 px pasan a 11-12 px.
+   ===================================================================== */
+html:not(.dark) {
+  --color-slate-200: #dde3ec;
+  --color-slate-300: #c5cfdc;
+  --color-slate-400: #7a889c;
+  --color-slate-500: #56657b;
+  --color-slate-600: #3f4d63;
+}
+html:not(.dark) body,
+html:not(.dark) .bg-\[\#F8FAFC\] {
+  background-color: #f1f4f9;
+}
+html:not(.dark) .bg-white.rounded-xl.border,
+html:not(.dark) .bg-white.rounded-2xl.border {
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.05), 0 1px 3px rgb(15 23 42 / 0.04);
+}
+html:not(.dark) header.bg-white {
+  box-shadow: 0 1px 3px rgb(15 23 42 / 0.06);
+}
+html:not(.dark) .text-\[10px\] { font-size: 11px; }
+html:not(.dark) .text-\[11px\] { font-size: 12px; }
