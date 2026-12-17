@@ -11,7 +11,7 @@
 // editó, se respeta su versión. Solo para el servidor (usa node:crypto).
 // ============================================================================
 import { createHash } from 'node:crypto';
-import { OFFICIAL_RETENTION_PROMOS } from '../constants/officialKnowledgeBase.ts';
+import { OFFICIAL_GLOSSARY_BOT, OFFICIAL_RETENTION_PROMOS } from '../constants/officialKnowledgeBase.ts';
 
 /** sha256 del texto normalizado de cada versión oficial anterior. */
 export const PREVIOUS_OFFICIAL_PROMOS_SHA256: ReadonlySet<string> = new Set<string>([
@@ -37,6 +37,27 @@ export function resolveActivePromosText(
   }
   if (previousHashes.has(promosTextHash(value))) {
     return { text: OFFICIAL_RETENTION_PROMOS, source: 'oficial-actualizada' };
+  }
+  return { text: String(stored), source: 'personalizada' };
+}
+
+/** sha256 del texto normalizado de cada versión oficial ANTERIOR del Glosario. */
+export const PREVIOUS_OFFICIAL_GLOSSARY_SHA256: ReadonlySet<string> = new Set<string>([
+  // Glosario hasta el 2026-12-16 (cierre por inactividad a los 60 minutos, sin la excepción de PEC).
+  '64db9fb7ace5e458fe9a7ef4bf8211279a9c92a1006a58b59f3051a2361b4b59'
+]);
+
+/** Igual que resolveActivePromosText, para el Glosario guardado en la configuración. */
+export function resolveActiveGlossaryText(
+  stored?: string | null,
+  previousHashes: ReadonlySet<string> = PREVIOUS_OFFICIAL_GLOSSARY_SHA256
+): { text: string; source: PromosSource } {
+  const value = normalize(String(stored ?? ''));
+  if (!value || value === normalize(OFFICIAL_GLOSSARY_BOT)) {
+    return { text: OFFICIAL_GLOSSARY_BOT, source: 'oficial' };
+  }
+  if (previousHashes.has(promosTextHash(value))) {
+    return { text: OFFICIAL_GLOSSARY_BOT, source: 'oficial-actualizada' };
   }
   return { text: String(stored), source: 'personalizada' };
 }

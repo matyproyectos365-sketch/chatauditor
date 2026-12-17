@@ -11,6 +11,7 @@ export const OFFICIAL_GLOSSARY_BOT = `GLOSARIO OFICIAL DE CALIDAD BOT — SOLICI
     - Si el operador da la baja directamente -> está OK (Correcto).
     - Si el operador NO da la baja directamente y continúa intentando retener ("sigue la gestión") -> NO entra como Error Crítico (PEC) ni Incorrecto: está OK también (a lo sumo puede registrarse una sugerencia u Oportunidad de Mejora sin descuento).
   * NOTA CLÁUSULA PRECIO DE LISTA: Omitir la frase "finalizado el plazo de promoción abonará precio de lista vigente" NO constituye error en Resolución ni es Incorrecto: se carga como Oportunidad de mejora.
+  * CIERRE POR INACTIVIDAD DEL CLIENTE (SIN PENALIZACIÓN CRÍTICA): Si el cliente deja de responder y, pasados 30 minutos sin respuesta, el operador cierra la conversación sin finalizar la gestión (ej.: "Debido a la falta de respuesta no se pudo procesar su solicitud"), es el procedimiento correcto: el cliente debe volver a comunicarse para finalizar la baja del servicio. NO es Error Crítico (PEC) en Resolución, Registro en Sistemas ni Gestión Relacionada por "no procesar la baja". Solo es desvío si el operador cierra ANTES de los 30 minutos de inactividad del cliente, o si el cliente sí estaba respondiendo.
 - REGISTRO EN SISTEMAS (Error Crítico - PEC — Sin flexibilidad):
   * Correcto: No incide en ningún desvío.
   * Incorrecto: El operador deberá registrar en los sistemas todo lo acordado con el cliente durante la comunicación de manera correcta y completa. Se penaliza la omisión de alguna carga necesaria para la resolución del motivo de consulta/baja, así como finalizar incorrectamente la sesión cuando debería haber transferido a un compañero (ej. cambio de turno) perjudicando la gestión del cliente.
@@ -41,7 +42,7 @@ A diferencia de los Errores Críticos (PEC) —que NO admiten flexibilidad—, e
   * Correcto: Cumple todos los tiempos.
   * Tiempo primer respuesta (incorrecta): No deberá superar los 3 minutos.
   * Tiempo promedio de respuesta (incorrecta): No deberá superar los 5 minutos.
-  * Tiempo de cierre por inactividad la sesión (incorrecta): Pasados 60 minutos de inactividad deberá cerrar sesión (ver con operaciones y procesos).
+  * Tiempo de cierre por inactividad la sesión (incorrecta): Pasados 30 minutos de inactividad del cliente deberá cerrar sesión, sin finalizar la gestión; el cliente debe volver a comunicarse para finalizar la baja (ver con operaciones y procesos). Cerrar antes de los 30 minutos o dejar la sesión abierta mucho más tiempo es desvío de SLA (no es PEC).
 
 ====================================================================
 3. PROFESIONALISMO (20 PUNTOS + MALTRATO CRÍTICO)

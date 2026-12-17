@@ -92,8 +92,9 @@ import {
 import { renderHumanProfileBlock, applyHumanPrior, humanPriorEnabled, type HumanProfile } from "./src/learning/humanProfile.ts";
 import { renderCalibrationBlock, type CalibrationReport } from "./src/learning/calibration.ts";
 import { buildHumanReviewFlags } from "./src/utils/evidenceCheck.ts";
-import { resolveActivePromosText } from "./src/utils/promosVersion.ts";
+import { resolveActiveGlossaryText, resolveActivePromosText } from "./src/utils/promosVersion.ts";
 import { renderChannelPromoBlock, enforceChannelBase } from "./src/utils/retentionChannel.ts";
+import { detectInactivityClose, renderInactivityBlock, pecMarkedIncorrect } from "./src/utils/inactivityClose.ts";
 import { ensureBaseSchema } from "./src/db/baseSchema.ts";
 import {
   createAppUser,
@@ -1165,7 +1166,7 @@ async function startServer() {
 
         const activeGlossary =
           canTrain && customGlossaryText && String(customGlossaryText).trim()
-            ? String(customGlossaryText)
+            ? resolveActiveGlossaryText(String(customGlossaryText)).text
             : OFFICIAL_GLOSSARY_BOT;
         // Si el texto recibido es una copia sin editar de una base oficial anterior,
         // se usa la base oficial vigente (antes quedaba congelada la copia vieja).
@@ -1177,6 +1178,14 @@ async function startServer() {
         const isMailChannel = effectiveCanal === "Mail";
         // Cuadro de retención según el canal (WA OUT/CALL out, WA IN o WA ME), decidido en código.
         const channelPromoBlock = renderChannelPromoBlock(effectiveCanal, metadata?.fechaConversacion);
+        // Cierre por inactividad del cliente (30 min): se mide con las marcas horarias del chat.
+        let inactivityInfo: ReturnType<typeof detectInactivityClose> = null;
+        try {
+          inactivityInfo = detectInactivityClose(workingChat, metadata?.operadorAuditado);
+        } catch {
+          inactivityInfo = null;
+        }
+        const inactivityBlock = renderInactivityBlock(inactivityInfo);
 
         // Autoalimentación: en vez de mandar los últimos 10 casos, se eligen los más
         // parecidos a este chat y se agregan los errores que el auditor corrige seguido.
@@ -1260,6 +1269,7 @@ Esta interacción corresponde al canal asincrónico **Mail (Correo Electrónico)
 }
 
 ${channelPromoBlock}
+${inactivityBlock}
 
 # REGLAS ESTRICTAS DE LECTURA Y AUDITORÍA
 - **Prioridad absoluta:** Antes de emitir cualquier juicio sobre una oferta o un error, consulta primero la Base de Promociones (correspondiente al canal auditado, producto/combo del cliente —Clarin.com, Clarín+Olé Digital, Solo Tarjeta/Elle, Olé Digital, Papel o Revistas— y motivo de baja) y el Glosario de Calidad adjuntos.
@@ -1270,6 +1280,7 @@ ${channelPromoBlock}
   * **EXCEPCIÓN AUTORIZADA DE BAJA DIRECTA vs. CONTINUAR GESTIÓN (NO ES CRÍTICO DIRECTO):** Cuando el operador esté bajando/ofreciendo las herramientas de gestión y el cliente interrumpa insistiendo que quiere la baja en **más de 2-3 oportunidades** sin permitir continuar, o mencione **denuncia legal, abogados, Defensa al Consumidor, COPREC, carta documento o juicio**:
     - Si el operador **da la baja directamente**: está **OK (\`Correcto\`)**, sin desvío.
     - Si el operador **NO da la baja directamente y sigue gestionando / intentando retener**: **NUNCA entra como Error Crítico (PEC) ni Incorrecto** — está **OK (\`Correcto\`)** también (como máximo puede dejarse una **Sugerencia / Oportunidad de Mejora** sin descuento de puntaje: \`severity: "ADVERTENCIA"\` prefijado con \`"[Oportunidad de mejora - Sin descuento] ..."\`).
+  * **CIERRE POR INACTIVIDAD DEL CLIENTE (NO ES CRÍTICO):** Si el cliente deja de responder y el operador, pasados **30 minutos** sin respuesta del cliente, cierra la conversación sin finalizar la gestión (ej.: "Debido a la falta de respuesta no se pudo procesar su solicitud"), es el procedimiento correcto: el cliente debe volver a comunicarse para finalizar la baja. **NO** marques Error Crítico (PEC) en resolución, registroEnSistemas ni gestionRelacionada por no haber procesado la baja. Calculá el tiempo con las marcas horarias entre el ÚLTIMO mensaje del cliente y el cierre del operador: si son 30 minutos o más, está OK; si cerró antes de 30 minutos mientras el cliente podía seguir respondiendo, sí es desvío.
   * Si ofrece una promoción vencida, no aplicable al perfil/combo/canal, saltea escalonamiento obligatorio sin excepción válida (ni insistencia >2-3 veces ni mención legal), o indica montos/plazos incorrectos, márcalo como desvío.
 - **Regla de Sistemas Clarín Digital -> Clarín.com:** Siempre que el cliente tenga registrado **Clarín Digital** en sistemas, el operador debe **dar de baja Clarín Digital y dar de alta nuevamente** el servicio como **Clarín.com**, ya que Clarín Digital está descatalogado y el servicio actual es Clarín.com.
 - **Categorización exacta (RIGIDEZ CRÍTICA vs. UMBRAL DE FLEXIBILIDAD EN CALIDAD):**
@@ -2039,6 +2050,28 @@ ${workingChat}
           }
         } catch (chErr: any) {
           console.warn("No se pudo verificar el cuadro por canal:", chErr?.message || chErr);
+        }
+
+        // Cierre válido por inactividad (30 min o más sin respuesta del cliente) pero la IA
+        // marcó un PEC: se pide revisión humana (el puntaje no se toca acá).
+        if (inactivityInfo?.valid) {
+          const pecs = pecMarkedIncorrect(auditResponse);
+          if (pecs.length > 0) {
+            const rh =
+              auditResponse.revisionHumana && typeof auditResponse.revisionHumana === "object"
+                ? auditResponse.revisionHumana
+                : (auditResponse.revisionHumana = { requerida: false, motivos: [], evidencia: [] });
+            if (!Array.isArray(rh.motivos)) rh.motivos = [];
+            for (const p of pecs) {
+              rh.motivos.push({
+                criterio: p.key,
+                label: p.label,
+                motivo: `El cliente no respondió ${inactivityInfo.minutesWithoutReply} min (${inactivityInfo.lastClientTime} → ${inactivityInfo.closeTime}) y el operador cerró: según el Glosario, el cierre por inactividad de 30 min o más no es error crítico. Revisar si el PEC corresponde por otro motivo.`,
+                prioridad: "alta"
+              });
+            }
+            rh.requerida = true;
+          }
         }
 
         // Ajuste al criterio de Calidad: en criterios no críticos que Calidad casi nunca

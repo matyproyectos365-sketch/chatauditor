@@ -1,6 +1,6 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from './index.ts';
-import { resolveActivePromosText } from '../utils/promosVersion.ts';
+import { resolveActiveGlossaryText, resolveActivePromosText } from '../utils/promosVersion.ts';
 import {
   audits,
   autonomousRuns,
@@ -264,7 +264,7 @@ export async function getWorkspaceSettingsForUser(
     if (!row) return null;
 
     return {
-      glossaryText: row.glossaryText,
+      glossaryText: resolveActiveGlossaryText(row.glossaryText).text,
       // Una copia sin editar de una base oficial anterior se sirve ya actualizada.
       promosText: resolveActivePromosText(row.promosText).text,
       keywordRigidity: row.keywordRigidity as KeywordRigidityConfig,
