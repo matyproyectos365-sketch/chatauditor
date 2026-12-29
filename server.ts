@@ -119,6 +119,7 @@ import { PiiMasker, maskPII } from "./src/utils/piiMask.ts";
 import {
   listAuditsForUser,
   upsertAuditForUser,
+  getAuditForUser,
   bulkUpsertAuditsForUser,
   listTrainingExamplesForUser,
   replaceTrainingExamplesForUser,
@@ -2857,6 +2858,17 @@ ${workingChat}
         return res.json({ audits: list });
       } catch (err: any) {
         return res.status(500).json({ error: err?.message || "No se pudieron listar las auditorías." });
+      }
+    });
+
+    // Una auditoría completa (con el chat): la lista trae sin el texto las más viejas.
+    app.get("/api/db/audits/:id", requireAuth, async (req: AuthRequest, res) => {
+      try {
+        const audit = await getAuditForUser(req.dbUser!.id, String(req.params.id || ""));
+        if (!audit) return res.status(404).json({ error: "No se encontró la auditoría." });
+        return res.json({ audit });
+      } catch (err: any) {
+        return res.status(500).json({ error: err?.message || "No se pudo obtener la auditoría." });
       }
     });
 
