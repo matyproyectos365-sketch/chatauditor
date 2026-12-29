@@ -107,8 +107,11 @@ import {
   replaceMonthlyChurnOverridesCache,
   replaceStoredAuditsCache,
   saveAuditToStorage,
+  auditEntryId,
+  resolveEntryIdAgainst,
   StoredAuditSummary
 } from './utils/auditStorage';
+import { syncAuditsToDb, onPendingAuditsChange, pendingAuditCount } from './utils/auditSync';
 import { apiFetch } from './lib/apiFetch';
 
 const renderChatContent = (text: string, highlightQuery?: string) => {
@@ -242,6 +245,9 @@ export default function App() {
   const [showPasswordDialog, setShowPasswordDialog] = useState(false);
   // Datos de la Gestión BO: plegado por defecto (la IA los completa desde el chat).
   const [showMetaForm, setShowMetaForm] = useState(false);
+  // Auditorías que todavía no se pudieron guardar en la base (se reintentan solas).
+  const [pendingDbAudits, setPendingDbAudits] = useState(pendingAuditCount());
+  useEffect(() => onPendingAuditsChange(setPendingDbAudits), []);
   const [activeTab, setActiveTab] = useState<
     'AUDIT' | 'RANKING' | 'CRITICAL_ERRORS' | 'TRENDS' | 'SELF_TRAINING' | 'AUTONOMOUS' | 'USERS'
   >('RANKING');
@@ -403,7 +409,8 @@ export default function App() {
         const data = await res.json();
         bootstrappedUidRef.current = user.uid;
 
-        if (Array.isArray(data.audits) && data.audits.length > 0) {
+        // Lo que tiene la base manda, aunque esté vacío (antes se mostraban datos de ejemplo).
+        if (Array.isArray(data.audits)) {
           replaceStoredAuditsCache(data.audits as StoredAuditSummary[]);
           setStorageVersion((v) => v + 1);
         }
@@ -599,20 +606,44 @@ export default function App() {
     setStorageVersion((v) => v + 1);
 
     if (!user) return;
-    const entryId = `${auditResult.operadorAuditado}|${auditResult.fechaConversacion}|${auditResult.horaConversacion}|${auditResult.dniCliente || 'sin-dni'}`;
+    const entryId = resolveEntryIdAgainst(updatedList, auditResult);
     const savedEntry = updatedList.find((item) => item.id === entryId);
     if (!savedEntry) return;
 
     const timer = window.setTimeout(() => {
-      void authFetch('/api/db/audits', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ audit: savedEntry })
-      }).catch(() => null);
+      // Con reintentos: si falla queda en cola y se avisa en pantalla.
+      void syncAuditsToDb(authFetch, [savedEntry]);
     }, 450);
 
     return () => window.clearTimeout(timer);
   }, [auditResult, user, authFetch]);
+
+
+  // Si la base devolvió la auditoría sin el texto del chat, se trae completa antes de abrirla.
+  const loadFullStoredAudit = async (audit: ChatAudit): Promise<ChatAudit> => {
+    if (audit.transcribedText || !user) return audit;
+    const legacy = `${audit.operadorAuditado}|${audit.fechaConversacion}|${audit.horaConversacion}|${audit.dniCliente || 'sin-dni'}`;
+    const ids = Array.from(new Set([audit.storedId, auditEntryId(audit), legacy].filter(Boolean) as string[]));
+    for (const id of ids) {
+      try {
+        const res = await authFetch(`/api/db/audits/${encodeURIComponent(id)}`);
+        if (!res.ok) continue;
+        const data = await res.json();
+        const full = data?.audit?.fullAudit as ChatAudit | undefined;
+        if (full) return full;
+      } catch {
+        // se prueba el siguiente
+      }
+    }
+    return audit;
+  };
+  const openStoredAudit = async (audit: ChatAudit) => {
+    const full = await loadFullStoredAudit(audit);
+    baseAuditRef.current = JSON.parse(JSON.stringify(full));
+    aiOriginalAuditRef.current = null;
+    setAuditResult(full);
+    setActiveTab('AUDIT');
+  };
 
   const handleMaxDailyBudgetChange = (nextAmount: number) => {
     const safe = saveMaxDailyBudgetUsd(nextAmount);
@@ -1547,6 +1578,20 @@ export default function App() {
             <span>{authError}</span>
           </div>
         )}
+        {pendingDbAudits > 0 && (
+          <div
+            role="status"
+            className="max-w-5xl mx-auto p-3 rounded-xl border border-amber-300 bg-amber-50 text-xs font-medium text-amber-950 flex items-center gap-2"
+          >
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              {pendingDbAudits === 1
+                ? '1 auditoría todavía no se guardó en la base de datos.'
+                : `${pendingDbAudits} auditorías todavía no se guardaron en la base de datos.`}{' '}
+              Se reintenta sola cada minuto; no cierres esta pestaña hasta que desaparezca este aviso.
+            </span>
+          </div>
+        )}
         {budgetStatus.isWarning80Pct &&
           activeTab !== 'AUTONOMOUS' &&
           dismissedBudgetBannerKey !== `${budgetStatus.date}:${budgetStatus.isExceeded100Pct ? '100' : '80'}` && (
@@ -1607,22 +1652,14 @@ export default function App() {
         ) : activeTab === 'RANKING' ? (
           <OperatorRanking
             refreshTrigger={storageVersion}
-            onOpenAudit={(audit) => {
-              baseAuditRef.current = JSON.parse(JSON.stringify(audit));
-              aiOriginalAuditRef.current = null;
-              setAuditResult(audit);
-              setActiveTab('AUDIT');
-            }}
+            onOpenAudit={(audit) => void openStoredAudit(audit)}
+            loadFullAudit={loadFullStoredAudit}
           />
         ) : activeTab === 'CRITICAL_ERRORS' ? (
           <CriticalErrorsSummary
             refreshTrigger={storageVersion}
-            onOpenAudit={(audit) => {
-              baseAuditRef.current = JSON.parse(JSON.stringify(audit));
-              aiOriginalAuditRef.current = null;
-              setAuditResult(audit);
-              setActiveTab('AUDIT');
-            }}
+            onOpenAudit={(audit) => void openStoredAudit(audit)}
+            loadFullAudit={loadFullStoredAudit}
           />
         ) : activeTab === 'TRENDS' ? (
           <div className="space-y-8">
@@ -1716,19 +1753,10 @@ export default function App() {
                 }
               }
               if (user && latestList.length > 0 && audits.length > 0) {
-                const completedIds = new Set(
-                  audits.map(
-                    (a) =>
-                      `${a.operadorAuditado}|${a.fechaConversacion}|${a.horaConversacion}|${a.dniCliente || 'sin-dni'}`
-                  )
-                );
+                const completedIds = new Set(audits.map((a) => resolveEntryIdAgainst(latestList, a)));
                 const toSync = latestList.filter((entry) => completedIds.has(entry.id));
                 if (toSync.length > 0) {
-                  void authFetch('/api/db/audits', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ audits: toSync })
-                  }).catch(() => null);
+                  void syncAuditsToDb(authFetch, toSync);
                 }
               }
               setBudgetVersion((v) => v + 1);

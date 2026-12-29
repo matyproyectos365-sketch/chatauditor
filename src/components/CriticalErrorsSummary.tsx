@@ -34,6 +34,8 @@ import { maskDniForDisplay } from '../utils/piiMask';
 interface CriticalErrorsSummaryProps {
   onOpenAudit?: (audit: ChatAudit) => void;
   refreshTrigger?: number;
+  /** Trae la auditoría completa (con el chat) si la lista vino sin el texto. */
+  loadFullAudit?: (audit: ChatAudit) => Promise<ChatAudit>;
 }
 
 type CriticalCriterionFilter = 'ALL' | 'resolucion' | 'registroEnSistemas' | 'gestionRelacionada';
@@ -46,7 +48,8 @@ const CRITERION_LABELS: Record<Exclude<CriticalCriterionFilter, 'ALL'>, string> 
 
 export const CriticalErrorsSummary: React.FC<CriticalErrorsSummaryProps> = ({
   onOpenAudit,
-  refreshTrigger = 0
+  refreshTrigger = 0,
+  loadFullAudit
 }) => {
   const [audits, setAudits] = useState<StoredAuditSummary[]>(() => loadStoredAudits());
   const [criterionFilter, setCriterionFilter] = useState<CriticalCriterionFilter>('ALL');
@@ -703,7 +706,7 @@ export const CriticalErrorsSummary: React.FC<CriticalErrorsSummaryProps> = ({
                       {entry.fullAudit && (
                         <button
                           type="button"
-                          onClick={() => exportChatAuditPDF(entry.fullAudit!)}
+                          onClick={() => void (loadFullAudit ? loadFullAudit(entry.fullAudit!) : Promise.resolve(entry.fullAudit!)).then(exportChatAuditPDF)}
                           className="flex items-center gap-1.5 px-3 py-1.5 bg-brand-blue hover:bg-blue-700 text-white rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <FileDown className="w-3.5 h-3.5" />

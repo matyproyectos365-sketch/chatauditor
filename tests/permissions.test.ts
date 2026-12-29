@@ -29,7 +29,7 @@ const EXPECTED: Record<string, string> = {
   'POST /audit/start': 'auditar', 'GET /audit/status/x': 'auditar', 'POST /audit': 'auditar',
   'GET /autonomous/status': 'ver', 'GET /budget/status': 'ver',
   'POST /autonomous/configure': 'motor', 'POST /autonomous/reset-today': 'motor', 'POST /autonomous/start': 'motor', 'POST /autonomous/run': 'motor',
-  'POST /db/bootstrap': 'ver', 'GET /db/audits': 'ver', 'POST /db/audits': 'auditar',
+  'POST /db/bootstrap': 'ver', 'GET /db/audits': 'ver', 'GET /db/audits/x': 'ver', 'POST /db/audits': 'auditar',
   'GET /db/training-examples': 'entrenar', 'POST /db/training-examples': 'entrenar',
   'PUT /db/settings': 'auditar', 'POST /db/knowledge-backup': 'entrenar', 'PUT /db/churn-overrides': 'auditar',
   'POST /db/autonomous-run': 'motor', 'POST /db/spend': 'auditar',

@@ -164,6 +164,8 @@ export interface ChatAudit extends ChatAuditMetadata {
   trainingExamplesUsed?: TrainingExampleUsage[];
   /** Referencia de esta auditoría en el servidor (respuesta original de la IA guardada en Postgres). */
   auditRef?: string;
+  /** Identificador con el que está guardada en la base (lo pone la lista de auditorías guardadas). */
+  storedId?: string;
   /** Aprendizajes aprobados que se usaron como antecedente. */
   learningUsed?: { id: string; criterio: string; similarity: number }[];
   /** Puntos que conviene que revise una persona (evidencia no verificada, contradicciones, baja confianza). */

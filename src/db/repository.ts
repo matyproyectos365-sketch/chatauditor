@@ -27,16 +27,57 @@ function sanitizeExternalId(raw: unknown, fallback: string): string {
   return (str || fallback).slice(0, 180);
 }
 
-export async function listAuditsForUser(userId: number): Promise<StoredAuditSummary[]> {
+/** Máximo de auditorías que devuelve la lista (antes 500: las más viejas desaparecían de los tableros). */
+export const AUDIT_LIST_LIMIT = 5000;
+/** Cuántas de las más recientes vienen con el texto del chat; las demás se traen al abrirlas. */
+export const AUDIT_LIST_WITH_TRANSCRIPT = 300;
+
+export async function listAuditsForUser(
+  userId: number,
+  opts: { limit?: number; withTranscript?: number } = {}
+): Promise<StoredAuditSummary[]> {
+  const limit = opts.limit ?? AUDIT_LIST_LIMIT;
+  const withTranscript = opts.withTranscript ?? AUDIT_LIST_WITH_TRANSCRIPT;
   try {
     const rows = await db
       .select()
       .from(audits)
       .where(eq(audits.userId, userId))
       .orderBy(desc(audits.updatedAt))
-      .limit(500);
+      .limit(limit);
 
-    return rows.map((r) => ({
+    return rows.map((r, index) => rowToSummary(r, index >= withTranscript));
+  } catch (error) {
+    console.error('Failed to list audits from database:', error);
+    throw new Error('No se pudieron obtener las auditorías guardadas.', { cause: error });
+  }
+}
+
+/** Una auditoría completa (con el chat) por su identificador. */
+export async function getAuditForUser(userId: number, externalId: string): Promise<StoredAuditSummary | null> {
+  try {
+    const rows = await db
+      .select()
+      .from(audits)
+      .where(and(eq(audits.userId, userId), eq(audits.externalId, String(externalId).slice(0, 180))))
+      .limit(1);
+    return rows[0] ? rowToSummary(rows[0], false) : null;
+  } catch (error) {
+    console.error('Failed to read audit from database:', error);
+    throw new Error('No se pudo obtener la auditoría.', { cause: error });
+  }
+}
+
+/** Cantidad total de auditorías guardadas del usuario. */
+export async function countAuditsForUser(userId: number): Promise<number> {
+  const rows = await db.select({ n: sql<number>`count(*)::int` }).from(audits).where(eq(audits.userId, userId));
+  return Number(rows[0]?.n) || 0;
+}
+
+function rowToSummary(r: typeof audits.$inferSelect, omitTranscript: boolean): StoredAuditSummary {
+  const full = (r.fullAudit || undefined) as StoredAuditSummary['fullAudit'];
+  const trim = omitTranscript && Boolean(full?.transcribedText);
+  return {
       id: r.externalId,
       updatedAt: r.updatedAt.toISOString(),
       operadorAuditado: r.operadorAuditado,
@@ -55,12 +96,9 @@ export async function listAuditsForUser(userId: number): Promise<StoredAuditSumm
       clientePerdido: Boolean(r.clientePerdido),
       errorCritico: r.errorCritico as StoredAuditSummary['errorCritico'],
       metricsSummary: (r.metricsSummary || undefined) as StoredAuditSummary['metricsSummary'],
-      fullAudit: (r.fullAudit || undefined) as StoredAuditSummary['fullAudit']
-    }));
-  } catch (error) {
-    console.error('Failed to list audits from database:', error);
-    throw new Error('No se pudieron obtener las auditorías guardadas.', { cause: error });
-  }
+      fullAudit: full ? { ...full, ...(trim ? { transcribedText: '' } : {}), storedId: r.externalId } : full,
+      ...(trim ? { transcriptOmitted: true } : {})
+  };
 }
 
 export async function upsertAuditForUser(
@@ -107,12 +145,23 @@ export async function upsertAuditForUser(
       updatedAt: now
     };
 
+    // Una copia sin el texto del chat (caché del navegador o lista recortada) nunca borra el chat
+    // que ya está guardado: si llega vacío, se conserva el de la base.
     await db
       .insert(audits)
       .values({ ...values, createdAt: now })
       .onConflictDoUpdate({
         target: [audits.userId, audits.externalId],
-        set: values
+        set: {
+          ...values,
+          fullAudit: sql`CASE
+            WHEN excluded.full_audit IS NULL THEN ${audits.fullAudit}
+            WHEN COALESCE(excluded.full_audit->>'transcribedText', '') = ''
+              AND COALESCE(${audits.fullAudit}->>'transcribedText', '') <> ''
+            THEN excluded.full_audit || jsonb_build_object('transcribedText', ${audits.fullAudit}->'transcribedText')
+            ELSE excluded.full_audit
+          END`
+        }
       });
 
     return { ...entry, id: externalId, updatedAt: now.toISOString() };
@@ -126,18 +175,23 @@ export async function bulkUpsertAuditsForUser(
   userId: number,
   entries: StoredAuditSummary[]
 ): Promise<number> {
-  try {
-    let savedCount = 0;
-    for (const entry of entries.slice(0, 250)) {
-      if (!entry || !entry.operadorAuditado) continue;
+  // Antes: solo las primeras 250 (el resto se ignoraba sin avisar) y un error cortaba todo.
+  // Ahora se intentan todas; si alguna falla se informa para que el navegador reintente.
+  let savedCount = 0;
+  const failed: string[] = [];
+  for (const entry of entries) {
+    if (!entry || !entry.operadorAuditado) continue;
+    try {
       await upsertAuditForUser(userId, entry);
       savedCount++;
+    } catch {
+      failed.push(String(entry.id || entry.operadorAuditado));
     }
-    return savedCount;
-  } catch (error) {
-    console.error('Failed to bulk upsert audits in database:', error);
-    throw new Error('No se pudieron sincronizar las auditorías.', { cause: error });
   }
+  if (failed.length > 0) {
+    throw new Error(`No se pudieron guardar ${failed.length} de ${savedCount + failed.length} auditorías.`);
+  }
+  return savedCount;
 }
 
 let learningFeedbackColumnReady: Promise<void> | null = null;

@@ -55,6 +55,8 @@ export interface StoredAuditSummary {
   };
   metricsSummary?: AuditMetricsSummary;
   fullAudit?: ChatAudit;
+  /** La base devolvió esta auditoría sin el texto del chat (para no cargar de más); se trae completa al abrirla. */
+  transcriptOmitted?: boolean;
 }
 
 const STORAGE_KEY = 'bo_chat_full_audits_v1';
@@ -516,12 +518,49 @@ export const DEFAULT_STORED_AUDITS: StoredAuditSummary[] = [
   }
 ];
 
+// Copia en memoria: es la fuente de verdad mientras la página está abierta. localStorage
+// es solo un caché y tiene un límite (~5 MB): cuando se llenaba, las auditorías nuevas no se
+// guardaban y los tableros (Ranking, Errores Críticos, Tendencias) quedaban desactualizados.
+let memoryAudits: StoredAuditSummary[] | null = null;
+
+/** Versión liviana para localStorage: sin el texto del chat (la base tiene la completa). */
+function slimForCache(entry: StoredAuditSummary): StoredAuditSummary {
+  if (!entry.fullAudit || !entry.fullAudit.transcribedText) return entry;
+  return { ...entry, transcriptOmitted: true, fullAudit: { ...entry.fullAudit, transcribedText: '' } };
+}
+
+/** Guarda la lista en localStorage; si no entra, prueba sin los textos de chat. Devuelve si pudo. */
+export function writeAuditsCache(list: StoredAuditSummary[], storage: Pick<Storage, 'setItem'> = localStorage): boolean {
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify(list));
+    return true;
+  } catch {
+    // Probablemente se llenó el espacio del navegador.
+  }
+  // Si ni así entra, se guardan las más recientes que entren (la base tiene todas).
+  let slim = list.map(slimForCache);
+  while (slim.length > 0) {
+    try {
+      storage.setItem(STORAGE_KEY, JSON.stringify(slim));
+      return slim.length === list.length;
+    } catch {
+      slim = slim.slice(0, Math.floor(slim.length / 2));
+    }
+  }
+  console.error('No entra la lista de auditorías en el caché del navegador.');
+  return false;
+}
+
 export function loadStoredAudits(): StoredAuditSummary[] {
+  if (memoryAudits) return memoryAudits;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
+      // Una lista vacía guardada a propósito (la base no tiene auditorías) se respeta:
+      // no se muestran los datos de ejemplo como si fueran reales.
+      if (Array.isArray(parsed)) {
+        memoryAudits = parsed;
         return parsed;
       }
     }
@@ -529,6 +568,39 @@ export function loadStoredAudits(): StoredAuditSummary[] {
     console.error('Error loading stored audits:', err);
   }
   return DEFAULT_STORED_AUDITS;
+}
+
+/** Solo para pruebas: olvida la copia en memoria. */
+export function __resetAuditMemoryForTests(): void {
+  memoryAudits = null;
+}
+
+/** Hash corto y estable (FNV-1a 32 bits) para distinguir chats. */
+function shortHash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+}
+
+/**
+ * Identificador de la auditoría en el Ranking y en la base. Antes era solo
+ * operador|fecha|hora|dni: sin DNI, dos chats distintos del mismo operador, el mismo día y a
+ * la misma hora (por ejemplo la hora por defecto del formulario) se pisaban y quedaba uno solo.
+ * Sin DNI se agrega un hash del link o del chat. Con DNI queda igual que antes.
+ */
+export function auditEntryId(
+  audit: Pick<ChatAudit, 'operadorAuditado' | 'fechaConversacion' | 'horaConversacion' | 'dniCliente'> &
+    Partial<Pick<ChatAudit, 'linkConversacion' | 'transcribedText'>>
+): string {
+  const base = `${audit.operadorAuditado}|${audit.fechaConversacion}|${audit.horaConversacion}|${audit.dniCliente || 'sin-dni'}`;
+  if (audit.dniCliente) return base;
+  const link = String(audit.linkConversacion || '').trim();
+  const chat = String(audit.transcribedText || '').replace(/\s+/g, ' ').trim();
+  const source = link || chat;
+  return source ? `${base}|${shortHash(source)}` : base;
 }
 
 export function deriveTuvoCritico(audit: Pick<ChatAudit, 'errorCritico' | 'profesionalismo' | 'tuvoCritico'>): YesNoStatus {
@@ -632,9 +704,34 @@ export function computeMonthlyChurnStats(
   };
 }
 
+/**
+ * Auditorías guardadas antes de este cambio tienen el identificador viejo (sin hash). Si se
+ * vuelve a guardar la MISMA auditoría (mismo chat o mismo link), se reusa ese identificador
+ * para no duplicarla; si es otro chat, se usa el nuevo y ya no se pisan.
+ */
+export function resolveEntryIdAgainst(existing: StoredAuditSummary[], audit: ChatAudit): string {
+  // Abierta desde el Ranking: se guarda sobre la misma fila.
+  if (audit.storedId && existing.some((item) => item.id === audit.storedId)) return audit.storedId;
+  const id = auditEntryId(audit);
+  const legacy = `${audit.operadorAuditado}|${audit.fechaConversacion}|${audit.horaConversacion}|${audit.dniCliente || 'sin-dni'}`;
+  if (id === legacy) return id;
+  if (existing.some((item) => item.id === id)) return id;
+  const old = existing.find((item) => item.id === legacy);
+  if (!old) return id;
+  const norm = (t?: string) => String(t || '').replace(/\s+/g, ' ').trim();
+  const sameLink = Boolean(audit.linkConversacion) && norm(old.linkConversacion) === norm(audit.linkConversacion);
+  const oldChat = norm(old.fullAudit?.transcribedText);
+  const sameChat = oldChat !== '' && oldChat === norm(audit.transcribedText);
+  // Sin chat guardado (lista recortada) y sin link: no se puede saber; se asume la misma
+  // auditoría solo si fue abierta desde el Ranking (mismo auditRef).
+  const sameRef = Boolean(audit.auditRef) && old.fullAudit?.auditRef === audit.auditRef;
+  return sameLink || sameChat || sameRef ? legacy : id;
+}
+
 export function saveAuditToStorage(audit: ChatAudit): StoredAuditSummary[] {
-  const existing = loadStoredAudits();
-  const entryId = `${audit.operadorAuditado}|${audit.fechaConversacion}|${audit.horaConversacion}|${audit.dniCliente || 'sin-dni'}`;
+  // Los datos de ejemplo no se mezclan con auditorías reales.
+  const existing = loadStoredAudits().filter((item) => !String(item.id).startsWith('seed-'));
+  const entryId = resolveEntryIdAgainst(existing, audit);
 
   const tuvoCritico = deriveTuvoCritico(audit);
   const figuraEnSistemas: YesNoStatus = audit.figuraEnSistemas === 'No' ? 'No' : 'Sí';
@@ -682,26 +779,21 @@ export function saveAuditToStorage(audit: ChatAudit): StoredAuditSummary[] {
       ? existing.map((item, i) => (i === idx ? newEntry : item))
       : [newEntry, ...existing];
 
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-  } catch (err) {
-    console.error('Error saving audit to storage:', err);
-  }
-
+  memoryAudits = updated;
+  writeAuditsCache(updated);
   return updated;
 }
 
 export function replaceStoredAuditsCache(audits: StoredAuditSummary[]): StoredAuditSummary[] {
-  const list = Array.isArray(audits) && audits.length > 0 ? audits : DEFAULT_STORED_AUDITS;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-  } catch (err) {
-    console.error('Error replacing stored audits cache:', err);
-  }
+  // Lo que devuelve la base manda, aunque esté vacío (sin datos de ejemplo).
+  const list = Array.isArray(audits) ? audits : [];
+  memoryAudits = list;
+  writeAuditsCache(list);
   return list;
 }
 
 export function resetStoredAudits(): StoredAuditSummary[] {
+  memoryAudits = DEFAULT_STORED_AUDITS;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_STORED_AUDITS));
     localStorage.removeItem(CHURN_OVERRIDES_KEY);

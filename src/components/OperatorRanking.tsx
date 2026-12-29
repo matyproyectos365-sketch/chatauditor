@@ -38,6 +38,8 @@ import { maskDniForDisplay } from '../utils/piiMask';
 interface OperatorRankingProps {
   onOpenAudit?: (audit: ChatAudit) => void;
   refreshTrigger?: number;
+  /** Trae la auditoría completa (con el chat) si la lista vino sin el texto. */
+  loadFullAudit?: (audit: ChatAudit) => Promise<ChatAudit>;
 }
 
 type ChartMode = 'INTEGRAL' | 'SCORE_ONLY' | 'BLOCKS';
@@ -71,7 +73,8 @@ const formatShortOperatorName = (fullName: string): string => {
 
 export const OperatorRanking: React.FC<OperatorRankingProps> = ({
   onOpenAudit,
-  refreshTrigger = 0
+  refreshTrigger = 0,
+  loadFullAudit
 }) => {
   const [audits, setAudits] = useState<StoredAuditSummary[]>(() => loadStoredAudits());
   const [chartMode, setChartMode] = useState<ChartMode>('INTEGRAL');
@@ -880,7 +883,7 @@ export const OperatorRanking: React.FC<OperatorRankingProps> = ({
                                             type="button"
                                             onClick={(e) => {
                                               e.stopPropagation();
-                                              exportChatAuditPDF(auditItem.fullAudit!);
+                                              void (loadFullAudit ? loadFullAudit(auditItem.fullAudit!) : Promise.resolve(auditItem.fullAudit!)).then(exportChatAuditPDF);
                                             }}
                                             className="flex items-center gap-1 px-2.5 py-1.5 bg-brand-blue hover:bg-blue-700 text-white rounded-md text-xs font-medium transition-colors cursor-pointer"
                                           >
